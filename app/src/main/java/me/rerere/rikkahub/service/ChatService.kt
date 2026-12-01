@@ -1350,6 +1350,7 @@ class ChatService(
                     persist = {},
                 )
             }
+        draftStore.clearFolder(folderId)
         folderRepository.deleteFolder(folderId)
     }
 
@@ -1368,8 +1369,9 @@ class ChatService(
             previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         sessionManager.removeIfIdle(session)
-        // 输入框草稿随会话一起删
+        // 输入框草稿与未提交的 ask_user 答案随会话一起删
         draftStore.clear(conversationId)
+        draftStore.clearAskAnswersOfConversation(conversationId.toString())
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
         appScope.launch { backgroundShellManager.killConversation(conversationId) }
     }

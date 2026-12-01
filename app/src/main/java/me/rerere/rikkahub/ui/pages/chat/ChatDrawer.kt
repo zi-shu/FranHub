@@ -130,6 +130,7 @@ fun ChatDrawerContent(
     val selectedFolderId by drawerVm.selectedFolderId.collectAsStateWithLifecycle()
     val memoryDreaming by drawerVm.memoryDreaming.collectAsStateWithLifecycle()
     val draftConversations by drawerVm.draftConversations.collectAsStateWithLifecycle()
+    val drafts by drawerVm.drafts.collectAsStateWithLifecycle()
     val conversationListState = rememberLazyListState(
         initialFirstVisibleItemIndex = drawerVm.scrollIndex,
         initialFirstVisibleItemScrollOffset = drawerVm.scrollOffset,
@@ -321,9 +322,10 @@ fun ChatDrawerContent(
                 current = current,
                 conversations = conversations,
                 conversationJobs = conversationJobs.keys,
+                drafts = drafts,
                 listState = conversationListState,
                 header = if (scrollableHeader) drawerHeader else null,
-                draftSection = if (selectedFolderId == null && draftConversations.isNotEmpty()) {
+                draftSection = if (draftConversations.isNotEmpty()) {
                     {
                         DraftConversationSection(
                             items = draftConversations,
@@ -1188,7 +1190,8 @@ private fun DraftConversationRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = draft.text.lineSequence().firstOrNull().orEmpty(),
+                text = draft.text.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.chat_draft_attachment_only),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),

@@ -14,6 +14,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.chat.ChatDraftEntry
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.theme.extendColors
@@ -90,6 +92,7 @@ fun ColumnScope.ConversationList(
     conversations: LazyPagingItems<ConversationListItem>,
     conversationJobs: Collection<Uuid>,
     listState: LazyListState,
+    drafts: Map<String, ChatDraftEntry> = emptyMap(),
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
     draftSection: (@Composable () -> Unit)? = null,
@@ -183,6 +186,7 @@ fun ColumnScope.ConversationList(
                 is ConversationListItem.Item -> {
                     ConversationItem(
                         conversation = item.conversation,
+                        draft = drafts[item.conversation.id.toString()],
                         selected = item.conversation.id == current.id,
                         loading = item.conversation.id in conversationJobs,
                         onClick = onClick,
@@ -254,6 +258,7 @@ private fun PinnedHeader(
 @Composable
 private fun ConversationItem(
     conversation: Conversation,
+    draft: ChatDraftEntry?,
     selected: Boolean,
     loading: Boolean,
     modifier: Modifier = Modifier,
@@ -289,10 +294,13 @@ private fun ConversationItem(
             )
             .background(backgroundColor),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -396,6 +404,19 @@ private fun ConversationItem(
                     }
                 )
             }
+            if (draft != null) {
+                val draftPreview = draft.text.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.chat_draft_attachment_only)
+                Text(
+                    text = stringResource(R.string.chat_draft_inline, draftPreview),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
         }
     }
 }

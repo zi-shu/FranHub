@@ -325,6 +325,8 @@
   <string name="chat_page_conversation_system_prompt_save">保存</string>
   <string name="chat_page_delete">删除</string>
   <string name="chat_drafts_section_title">草稿</string>
+  <string name="chat_draft_inline">草稿：%1$s</string>
+  <string name="chat_draft_attachment_only">附件</string>
   <string name="chat_page_dismiss_error">关闭错误</string>
   <string name="chat_page_edit_nickname">编辑昵称</string>
   <string name="chat_page_edit_title">编辑标题</string>

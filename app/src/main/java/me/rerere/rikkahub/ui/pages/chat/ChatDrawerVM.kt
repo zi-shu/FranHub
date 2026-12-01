@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
+import me.rerere.rikkahub.data.chat.ChatDraftEntry
 import me.rerere.rikkahub.data.chat.ChatDraftStore
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -76,15 +77,21 @@ class ChatDrawerVM(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    // 未发送过消息的新会话留下的输入草稿，显示在抽屉列表顶部；会话落库后自动移出
+    // 未发送过消息的新会话留下的输入草稿，按当前文件夹筛选后显示在抽屉列表顶部。
+    // 会话落库后从草稿区移出，改为在会话列表对应那一行显示草稿文本。
     val draftConversations: StateFlow<List<DraftConversationItem>> = combine(
         draftStore.drafts,
         assistantIdFlow,
         conversationRepo.getAllIdsFlow(),
-    ) { drafts, assistantId, persistedIds ->
+        _selectedFolderId,
+    ) { drafts, assistantId, persistedIds, folderId ->
         drafts.entries
             .asSequence()
-            .filter { it.key !in persistedIds && it.value.assistantId == assistantId.toString() }
+            .filter {
+                it.key !in persistedIds &&
+                    it.value.assistantId == assistantId.toString() &&
+                    it.value.folderId == folderId?.toString()
+            }
             .sortedByDescending { it.value.updatedAt }
             .mapNotNull { entry ->
                 runCatching { Uuid.parse(entry.key) }.getOrNull()?.let { id ->
@@ -97,6 +104,9 @@ class ChatDrawerVM(
             }
             .toList()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 全部草稿，key 为会话 id。会话列表用它给已落库会话显示行内草稿文本。 */
+    val drafts: StateFlow<Map<String, ChatDraftEntry>> = draftStore.drafts
 
     val conversations: Flow<PagingData<ConversationListItem>> =
         combine(assistantIdFlow, _selectedFolderId, sortOrderFlow) { assistantId, folderId, sortOrder ->

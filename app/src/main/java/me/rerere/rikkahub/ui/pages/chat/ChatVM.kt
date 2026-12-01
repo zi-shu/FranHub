@@ -2,11 +2,13 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.net.toUri
@@ -14,11 +16,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -35,6 +39,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.ai.subagent.SubagentManager
 import me.rerere.rikkahub.data.ai.subagent.SubagentRun
+import me.rerere.rikkahub.data.chat.ChatDraftAttachment
 import me.rerere.rikkahub.data.chat.ChatDraftStore
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
@@ -56,10 +61,21 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.ApiException
+import java.io.File
 import java.util.Locale
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatVM"
+
+/** 输入停顿多久后把草稿写盘 */
+private const val DRAFT_SAVE_DEBOUNCE_MS = 400L
+
+/** 草稿自动保存观察到的一份输入快照。 */
+private data class DraftInputSnapshot(
+    val text: String,
+    val attachments: List<ChatDraftAttachment>,
+    val editing: Boolean,
+)
 
 class ChatVM(
     id: String,
@@ -131,19 +147,99 @@ class ChatVM(
 
         // 记住对话ID, 方便下次启动恢复
         context.writeStringPreference("lastConversationId", _conversationId.toString())
+
+        startDraftAutoSave()
+    }
+
+    /**
+     * 输入框内容实时落盘。停顿 [DRAFT_SAVE_DEBOUNCE_MS] 毫秒写一次，
+     * 不必等离开页面，退到后台或进程被系统杀掉也不会丢。
+     */
+    @OptIn(FlowPreview::class)
+    private fun startDraftAutoSave() {
+        viewModelScope.launch {
+            combine(
+                snapshotFlow {
+                    DraftInputSnapshot(
+                        text = inputState.textContent.text.toString(),
+                        attachments = inputState.messageContent.toDraftAttachments(),
+                        editing = inputState.isEditing(),
+                    )
+                },
+                conversation.map { it.folderId to it.assistantId }.distinctUntilChanged(),
+            ) { input, target -> input to target }
+                .debounce(DRAFT_SAVE_DEBOUNCE_MS)
+                .collect { (input, target) ->
+                    // 编辑历史消息时输入框装的是那条消息的内容，不写入新消息草稿
+                    if (input.editing) return@collect
+                    draftStore.save(
+                        conversationId = _conversationId,
+                        assistantId = target.second,
+                        text = input.text,
+                        folderId = target.first,
+                        attachments = input.attachments,
+                    )
+                }
+        }
+    }
+
+    /** 输入框里的附件只记路径，文件本身留在 filesDir/upload。 */
+    private fun List<UIMessagePart>.toDraftAttachments(): List<ChatDraftAttachment> =
+        mapNotNull { part ->
+            when (part) {
+                is UIMessagePart.Image -> ChatDraftAttachment(type = "image", url = part.url)
+                is UIMessagePart.Video -> ChatDraftAttachment(type = "video", url = part.url)
+                is UIMessagePart.Audio -> ChatDraftAttachment(type = "audio", url = part.url)
+                is UIMessagePart.Document -> ChatDraftAttachment(
+                    type = "document",
+                    url = part.url,
+                    fileName = part.fileName,
+                    mime = part.mime,
+                )
+
+                else -> null
+            }
+        }
+
+    /** 恢复草稿附件，文件已被删除的条目直接丢弃。 */
+    private fun List<ChatDraftAttachment>.toInputParts(): List<UIMessagePart> =
+        mapNotNull { attachment ->
+            if (!draftAttachmentExists(attachment.url)) return@mapNotNull null
+            when (attachment.type) {
+                "image" -> UIMessagePart.Image(attachment.url)
+                "video" -> UIMessagePart.Video(attachment.url)
+                "audio" -> UIMessagePart.Audio(attachment.url)
+                "document" -> UIMessagePart.Document(
+                    url = attachment.url,
+                    fileName = attachment.fileName ?: attachment.url.substringAfterLast('/'),
+                    mime = attachment.mime ?: "text/*",
+                )
+
+                else -> null
+            }
+        }
+
+    private fun draftAttachmentExists(url: String): Boolean {
+        if (!url.startsWith("file:")) return true
+        val path = runCatching { Uri.parse(url).path }.getOrNull() ?: return false
+        return File(path).exists()
     }
 
     override fun onCleared() {
         voiceSession.stop()
         super.onCleared()
-        // 输入框草稿落盘，切换会话后回来还能恢复
+        // 兜底再存一次，覆盖防抖窗口内离开页面的情况
         runCatching {
-            runBlocking(Dispatchers.IO) {
-                draftStore.save(
-                    conversationId = _conversationId,
-                    assistantId = conversation.value.assistantId,
-                    text = inputState.textContent.text.toString(),
-                )
+            if (!inputState.isEditing()) {
+                runBlocking(Dispatchers.IO) {
+                    draftStore.save(
+                        conversationId = _conversationId,
+                        assistantId = conversation.value.assistantId,
+                        text = inputState.textContent.text.toString(),
+                        folderId = conversation.value.folderId,
+                        attachments = inputState.messageContent.toDraftAttachments(),
+                    )
+                }
             }
         }
         // 移除对话引用
@@ -242,9 +338,13 @@ class ChatVM(
     /** 进入会话时恢复上次留下的输入草稿；输入框已有内容或没有草稿时不动作。 */
     suspend fun restoreDraft() {
         if (!inputState.isEmpty()) return
-        val text = draftStore.load(_conversationId) ?: return
-        if (text.isNotBlank()) {
-            inputState.setMessageText(text)
+        val entry = draftStore.entryOf(_conversationId) ?: return
+        if (entry.text.isNotBlank()) {
+            inputState.setMessageText(entry.text)
+        }
+        val attachments = entry.attachments.toInputParts()
+        if (attachments.isNotEmpty()) {
+            inputState.messageContent = attachments
         }
     }
 

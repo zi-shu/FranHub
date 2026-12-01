@@ -325,6 +325,8 @@
   <string name="chat_page_conversation_system_prompt_save">Save</string>
   <string name="chat_page_delete">Delete</string>
   <string name="chat_drafts_section_title">Drafts</string>
+  <string name="chat_draft_inline">Draft: %1$s</string>
+  <string name="chat_draft_attachment_only">Attachment</string>
   <string name="chat_page_dismiss_error">Dismiss error</string>
   <string name="chat_page_edit_nickname">Edit Nickname</string>
   <string name="chat_page_edit_title">Edit title</string>

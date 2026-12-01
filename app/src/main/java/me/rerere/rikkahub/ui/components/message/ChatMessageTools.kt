@@ -26,19 +26,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -56,7 +62,9 @@ import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.chat.ChatDraftStore
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.context.LocalConversationId
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
@@ -65,6 +73,7 @@ import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.ui.components.DotLoading
+import org.koin.compose.koinInject
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -335,7 +344,7 @@ private fun rememberToolDuration(tool: UIMessagePart.Tool, loading: Boolean): Du
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, FlowPreview::class)
 @Composable
 private fun ChainOfThoughtScope.AskUserToolStep(
     tool: UIMessagePart.Tool,
@@ -365,6 +374,51 @@ private fun ChainOfThoughtScope.AskUserToolStep(
     val answers = remember { mutableStateMapOf<String, String>() }
     // Track selected options for multi questions
     val multiAnswers = remember { mutableStateMapOf<String, Set<String>>() }
+
+    val draftStore: ChatDraftStore = koinInject()
+    val scope = rememberCoroutineScope()
+    val conversationKey = LocalConversationId.current?.toString().orEmpty()
+    var answersRestored by remember(tool.toolCallId) { mutableStateOf(false) }
+
+    // 卡片重新出现时读回上次填写的内容，列表项被回收或切走会话都不丢
+    LaunchedEffect(tool.toolCallId, questions) {
+        if (answersRestored) return@LaunchedEffect
+        questions.forEach { q ->
+            val stored = draftStore.askAnswerOf(conversationKey, tool.toolCallId, q.id)
+            if (!stored.isNullOrBlank()) {
+                if (q.selectionType == "multi") {
+                    multiAnswers[q.id] = stored.split('\n').filter { it.isNotBlank() }.toSet()
+                } else {
+                    answers[q.id] = stored
+                }
+            }
+        }
+        answersRestored = true
+    }
+
+    // 填写内容停顿后落盘
+    LaunchedEffect(tool.toolCallId, answersRestored) {
+        if (!answersRestored) return@LaunchedEffect
+        snapshotFlow { answers.toMap() to multiAnswers.toMap() }
+            .debounce(300)
+            .collect { (textAnswers, multi) ->
+                questions.forEach { q ->
+                    val value = if (q.selectionType == "multi") {
+                        multi[q.id].orEmpty().joinToString("\n")
+                    } else {
+                        textAnswers[q.id].orEmpty()
+                    }
+                    draftStore.saveAskAnswer(conversationKey, tool.toolCallId, q.id, value)
+                }
+            }
+    }
+
+    // 提交或取消后清除暂存答案
+    LaunchedEffect(isPending) {
+        if (!isPending) {
+            draftStore.clearAskAnswers(conversationKey, tool.toolCallId)
+        }
+    }
 
     val firstQuestion = questions.firstOrNull()?.question ?: "..."
 
@@ -493,6 +547,7 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                                 })
                             }
                             onToolAnswer(tool.toolCallId, answerPayload.toString())
+                            scope.launch { draftStore.clearAskAnswers(conversationKey, tool.toolCallId) }
                         },
                         enabled = questions.all { q ->
                             when (q.selectionType) {
