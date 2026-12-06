@@ -11,3 +11,8 @@ local.properties
 .cursor
 .history
 .kotlin
+# 本机凭据与签名材料，禁止入库
+google-services.json
+*.jks
+*.keystore
+.env
