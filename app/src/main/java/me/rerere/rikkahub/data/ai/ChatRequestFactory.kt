@@ -51,6 +51,7 @@ import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.service.WorkspaceDirectoryService
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -83,6 +84,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
+    private val workspaceDirectoryService: WorkspaceDirectoryService,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -107,6 +109,7 @@ class ChatRequestFactory(
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val workspaceCwd = workspaceDirectoryService.resolveCwd(conversation, assistant)
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -114,13 +117,13 @@ class ChatRequestFactory(
             providerSetting = provider,
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
-            workspaceCwd = conversation.workspaceCwd,
+            workspaceCwd = workspaceCwd,
             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
             tools = chatToolFactory.createTools(
                 settings = settings,
                 assistant = assistant,
                 model = model,
-                workspaceCwd = conversation.workspaceCwd,
+                workspaceCwd = workspaceCwd,
                 conversationId = conversation.id,
             ),
         )
