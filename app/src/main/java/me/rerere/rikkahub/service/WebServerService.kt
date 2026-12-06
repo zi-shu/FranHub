@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -14,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.WEB_SERVER_NOTIFICATION_CHANNEL_ID
@@ -38,6 +42,8 @@ class WebServerService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var stateObserverJob: Job? = null
+    private var keepScreenJob: Job? = null
+    private var screenLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,6 +57,7 @@ class WebServerService : Service() {
                     return START_NOT_STICKY
                 }
                 startObservingState()
+                startObservingKeepScreenOn()
                 webServerManager.start(port = port, localhostOnly = localhostOnly)
             }
 
@@ -72,6 +79,7 @@ class WebServerService : Service() {
                     val settings = settingsStore.awaitLoaded()
                     if (settings.webServerEnabled) {
                         startObservingState()
+                        startObservingKeepScreenOn()
                         webServerManager.start(
                             port = settings.webServerPort,
                             localhostOnly = settings.webServerLocalhostOnly
@@ -87,6 +95,7 @@ class WebServerService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        applyKeepScreenOn(false)
         serviceScope.cancel()
     }
 
@@ -138,6 +147,48 @@ class WebServerService : Service() {
         val notificationManager =
             getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
         notificationManager.notify(NOTIFICATION_ID, notification)
+    }
+
+    /**
+     * 服务运行期间按设置保持屏幕常亮。
+     *
+     * 用 SCREEN_DIM_WAKE_LOCK：屏幕不熄灭，但亮度仍可降到最低，与用户要求一致。
+     * 该常量在 API 17 起标记为过时，指向 FLAG_KEEP_SCREEN_ON；后者只对前台 Activity 有效，
+     * 服务在后台时管不了屏幕，所以这里只能用唤醒锁。
+     */
+    @SuppressLint("WakelockTimeout")
+    private fun applyKeepScreenOn(hold: Boolean) {
+        if (!hold) {
+            runCatching { screenLock?.takeIf { it.isHeld }?.release() }
+                .onFailure { Log.w(TAG, "释放屏幕唤醒锁失败", it) }
+            screenLock = null
+            return
+        }
+        if (screenLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            screenLock = power
+                .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "franhub:web-server-screen")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }.onFailure { Log.w(TAG, "申请屏幕唤醒锁失败", it) }
+    }
+
+    private fun startObservingKeepScreenOn() {
+        if (keepScreenJob != null) return
+        keepScreenJob = serviceScope.launch {
+            combine(
+                webServerManager.state,
+                settingsStore.settingsFlow,
+            ) { state, settings ->
+                state.isRunning && settings.webServerKeepScreenOn
+            }
+                .distinctUntilChanged()
+                .collect { hold -> applyKeepScreenOn(hold) }
+        }
     }
 
     private fun buildLaunchPendingIntent() = PendingIntent.getActivity(

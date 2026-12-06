@@ -211,7 +211,10 @@ val appModule = module {
             conversationRepo = get(),
             folderRepo = get(),
             settingsStore = get(),
-            filesManager = get()
+            filesManager = get(),
+            workspaceRepository = get(),
+            workspaceManager = get(),
+            workspaceDirectoryService = get()
         )
     }
 }

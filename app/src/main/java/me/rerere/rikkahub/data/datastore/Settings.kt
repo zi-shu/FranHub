@@ -84,6 +84,8 @@ data class Settings(
     val webServerJwtEnabled: Boolean = false,
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
+    /** 服务运行期间保持屏幕常亮。息屏会切断 Wi-Fi，局域网访问随之失效 */
+    val webServerKeepScreenOn: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {

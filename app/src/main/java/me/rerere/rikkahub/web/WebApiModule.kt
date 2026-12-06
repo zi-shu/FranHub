@@ -21,7 +21,9 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.WorkspaceDirectoryService
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.web.dto.ErrorResponse
 import me.rerere.rikkahub.web.dto.WebAuthTokenRequest
@@ -32,7 +34,10 @@ import me.rerere.rikkahub.web.routes.conversationRoutes
 import me.rerere.rikkahub.web.routes.eventsRoutes
 import me.rerere.rikkahub.web.routes.filesRoutes
 import me.rerere.rikkahub.web.routes.folderRoutes
+import me.rerere.rikkahub.web.routes.handoffRoutes
 import me.rerere.rikkahub.web.routes.settingsRoutes
+import me.rerere.rikkahub.web.routes.workspaceRoutes
+import me.rerere.workspace.WorkspaceManager
 import java.security.MessageDigest
 
 private const val WEB_JWT_ISSUER = "rikkahub-web"
@@ -49,7 +54,8 @@ private const val WEB_AUTH_PROVIDER = "auth-jwt"
  * Example usage:
  * ```
  * startWebServer(port = 8080) {
- *     configureWebApi(context, chatService, conversationRepo, settingsStore, filesManager)
+ *     configureWebApi(context, chatService, conversationRepo, folderRepo, settingsStore, filesManager,
+ *         workspaceRepository, workspaceManager)
  * }
  * ```
  */
@@ -59,7 +65,10 @@ fun Application.configureWebApi(
     conversationRepo: ConversationRepository,
     folderRepo: FolderRepository,
     settingsStore: SettingsStore,
-    filesManager: FilesManager
+    filesManager: FilesManager,
+    workspaceRepository: WorkspaceRepository,
+    workspaceManager: WorkspaceManager,
+    workspaceDirectoryService: WorkspaceDirectoryService,
 ) {
     val jwtEnabled = settingsStore.settingsFlow.value.webServerJwtEnabled
 
@@ -160,6 +169,14 @@ fun Application.configureWebApi(
                     settingsRoutes(settingsStore)
                     filesRoutes(filesManager, context)
                     assetsRoutes(context)
+                    workspaceRoutes(workspaceRepository, workspaceManager)
+                    handoffRoutes(
+                        chatService,
+                        conversationRepo,
+                        workspaceRepository,
+                        settingsStore,
+                        workspaceDirectoryService,
+                    )
                 }
             } else {
                 conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
@@ -168,6 +185,14 @@ fun Application.configureWebApi(
                 settingsRoutes(settingsStore)
                 filesRoutes(filesManager, context)
                 assetsRoutes(context)
+                workspaceRoutes(workspaceRepository, workspaceManager)
+                handoffRoutes(
+                    chatService,
+                    conversationRepo,
+                    workspaceRepository,
+                    settingsStore,
+                    workspaceDirectoryService,
+                )
             }
         }
     }

@@ -249,6 +249,25 @@ fun SettingWebPage() {
                         },
                     )
                     item(
+                        headlineContent = { Text("保持亮屏") },
+                        supportingContent = {
+                            Text("服务运行期间不让屏幕熄灭，亮度仍按系统策略降到最低。息屏会切断局域网连接")
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = settings.webServerKeepScreenOn,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        settingsStore.update {
+                                            it.copy(webServerKeepScreenOn = checked)
+                                        }
+                                    }
+                                },
+                                // 运行中也能改：服务侧监听设置，立即生效
+                            )
+                        },
+                    )
+                    item(
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable_desc)) },
                         trailingContent = {
