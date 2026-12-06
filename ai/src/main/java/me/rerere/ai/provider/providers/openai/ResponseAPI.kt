@@ -798,6 +798,15 @@ internal fun resolveResponseProviderCapabilities(host: String): ResponseProvider
             supportEncryptedContent = false
         )
 
+        // MiniMax 的 Responses 接口请求体只认 reasoning.effort，没有 summary 字段，
+        // 也不接受 include=reasoning.encrypted_content。带上这两个字段会返回 400 (2013)，
+        // 错误信息只有 invalid params，看不出是哪个字段。
+        "api.minimaxi.com", "api.minimax.io", "api.minimax.cn", "api.minimax.chat" ->
+            ResponseProviderCapabilities(
+                supportsReasoningSummary = false,
+                supportEncryptedContent = false
+            )
+
         else -> ResponseProviderCapabilities()
     }
 }
