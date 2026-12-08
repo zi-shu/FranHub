@@ -2000,4 +2000,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_detail_storage_path_unavailable">该文件夹不存在，或未授予所有文件访问权限</string>
   <string name="workspace_terminal_mounts_unavailable">已挂载的文件夹不可用：%1$s。请在工作区设置中修复或移除它们。</string>
   <string name="workspace_terminal_start_failed">无法启动终端</string>
+  <string name="chat_page_group_ungrouped">未分组</string>
+  <string name="setting_display_page_grouped_conversation_list_title">按文件夹分组显示会话</string>
+  <string name="setting_display_page_grouped_conversation_list_desc">照 DSH 的样子列出文件夹组头，会话排在组头下面，点组头折叠。文件夹名保持你自己写的名称。</string>
 </resources>

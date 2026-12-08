@@ -15,9 +15,11 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.ShellForegroundService
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
+import me.rerere.rikkahub.service.WorkspaceDirectoryService
 import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.workspace.WorkspaceCapabilities
 import me.rerere.workspace.WorkspaceFileEntry
@@ -67,15 +69,23 @@ suspend fun createWorkspaceTools(
     return buildList {
         add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         if (workspace.capabilities().fileWriteTools) {
-            add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-            add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+            add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository, conversationId, cwd))
+            add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository, conversationId, cwd))
         }
-        add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, background))
+        add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, background, conversationId, cwd))
         if (background != null) {
             add(createShellOutputTool(background))
             add(createShellKillTool(background))
         }
     }
+}
+
+/** 首次写文件或跑 shell 时，把会话目录落盘并落库 cwd。已落过则跳过。 */
+private suspend fun materializeSessionDirectory(workspaceId: String, conversationId: Uuid?, rootfsCwd: String?) {
+    if (conversationId == null || rootfsCwd.isNullOrBlank()) return
+    val koin = getKoin()
+    koin.get<ChatService>().materializeWorkspaceCwd(conversationId, rootfsCwd)
+    koin.get<WorkspaceDirectoryService>().ensureDirectory(workspaceId, rootfsCwd)
 }
 
 private val IMAGE_EXTENSIONS = setOf(
@@ -129,6 +139,8 @@ private fun createWriteFileTool(
     layout: WorkspaceLayout,
     needsApproval: (String) -> Boolean,
     workspaceRepository: WorkspaceRepository,
+    conversationId: Uuid?,
+    rootfsCwd: String?,
 ) = Tool(
     name = "workspace_write_file",
     description = """
@@ -153,6 +165,7 @@ private fun createWriteFileTool(
     },
     needsApproval = { needsApproval("workspace_write_file") || it.pathOutsideWritableRoots(layout, "path") },
     execute = {
+        materializeSessionDirectory(workspaceId, conversationId, rootfsCwd)
         val params = it.jsonObject
         val path = params.absolutePath("path")
         val text = params.string("text") ?: error("text is required")
@@ -167,6 +180,8 @@ private fun createEditFileTool(
     layout: WorkspaceLayout,
     needsApproval: (String) -> Boolean,
     workspaceRepository: WorkspaceRepository,
+    conversationId: Uuid?,
+    rootfsCwd: String?,
 ) = Tool(
     name = "workspace_edit_file",
     description = """
@@ -197,6 +212,7 @@ private fun createEditFileTool(
     },
     needsApproval = { needsApproval("workspace_edit_file") || it.pathOutsideWritableRoots(layout, "path") },
     execute = {
+        materializeSessionDirectory(workspaceId, conversationId, rootfsCwd)
         val params = it.jsonObject
         val path = params.absolutePath("path")
         val oldText = params.string("old_text") ?: error("old_text is required")
@@ -238,6 +254,8 @@ private fun createShellTool(
     workspaceRepository: WorkspaceRepository,
     defaultCwd: String? = null,
     background: BackgroundShell? = null,
+    conversationId: Uuid? = null,
+    rootfsCwd: String? = null,
 ) = Tool(
     name = "workspace_shell",
     description = buildString {
@@ -301,6 +319,7 @@ private fun createShellTool(
     },
     needsApproval = { needsApproval("workspace_shell") },
     execute = {
+        materializeSessionDirectory(workspaceId, conversationId, rootfsCwd)
         val params = it.jsonObject
         val command = params.string("command") ?: error("command is required")
         val cwd = layout.relativeToWorkspace(params.string("cwd") ?: defaultCwd.orEmpty())

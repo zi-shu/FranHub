@@ -86,6 +86,58 @@ class WorkspaceDirectoryNamingTest {
     }
 
     @Test
+    fun `session cwd for grouped session nests under folder`() {
+        val cwd = WorkspaceDirectoryNaming.sessionCwd(
+            assistantName = "assistant1",
+            assistantId = id,
+            folderName = "notes",
+            folderId = id,
+            sessionTitle = "hello",
+            sessionId = "112233445566",
+        )
+        assertEquals("/workspace/assistant1/notes/hello", cwd)
+    }
+
+    @Test
+    fun `session cwd for ungrouped session sits under assistant`() {
+        val cwd = WorkspaceDirectoryNaming.sessionCwd(
+            assistantName = "assistant1",
+            assistantId = id,
+            folderName = null,
+            folderId = null,
+            sessionTitle = "hello",
+            sessionId = "112233445566",
+        )
+        assertEquals("/workspace/assistant1/hello", cwd)
+    }
+
+    @Test
+    fun `blank session title falls back to session id segment`() {
+        val cwd = WorkspaceDirectoryNaming.sessionCwd(
+            assistantName = "assistant1",
+            assistantId = id,
+            folderName = null,
+            folderId = null,
+            sessionTitle = "",
+            sessionId = "112233445566",
+        )
+        assertEquals("/workspace/assistant1/session-112233", cwd)
+    }
+
+    @Test
+    fun `pure chinese session title falls back to id`() {
+        val cwd = WorkspaceDirectoryNaming.sessionCwd(
+            assistantName = "assistant1",
+            assistantId = id,
+            folderName = null,
+            folderId = null,
+            sessionTitle = "验证集标注方案",
+            sessionId = "112233445566",
+        )
+        assertEquals("/workspace/assistant1/session-112233", cwd)
+    }
+
+    @Test
     fun `relative path strips the workspace root`() {
         assertEquals("a/b", WorkspaceDirectoryNaming.relativeToWorkspaceRoot("/workspace/a/b"))
         assertEquals("a", WorkspaceDirectoryNaming.relativeToWorkspaceRoot("/workspace/a"))

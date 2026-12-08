@@ -64,7 +64,10 @@ class WebServerService : Service() {
             ACTION_STOP -> {
                 webServerManager.stop()
                 serviceScope.launch {
-                    settingsStore.update { it.copy(webServerEnabled = false) }
+                    // 服务停下后整包接口不该继续有效，DSH 同步模式一并关掉
+                    settingsStore.update {
+                        it.copy(webServerEnabled = false, webServerDshSyncMode = false)
+                    }
                 }
                 // 不立即 stopSelf，等状态流检测到停止后再结束
             }
@@ -85,6 +88,8 @@ class WebServerService : Service() {
                             localhostOnly = settings.webServerLocalhostOnly
                         )
                     } else {
+                        // 服务不启动时整包权限也不该留着
+                        settingsStore.update { it.copy(webServerDshSyncMode = false) }
                         stopSelf()
                     }
                 }
@@ -135,6 +140,8 @@ class WebServerService : Service() {
                     }
 
                     wasRunning && !state.isRunning && !state.isLoading -> {
+                        // 异常停止或其它路径停下时兜底，保证下次开机不会带着旧的整包权限
+                        settingsStore.update { it.copy(webServerDshSyncMode = false) }
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
@@ -59,6 +60,11 @@ class ChatDrawerVM(
         .map { it.displaySetting.conversationSortOrder }
         .distinctUntilChanged()
 
+    // 列表样式开关：true 表示按文件夹分组的 DSH 风格列表
+    private val groupedListFlow = settingsStore.settingsFlow
+        .map { it.displaySetting.groupedConversationList }
+        .distinctUntilChanged()
+
     // 当前选中的文件夹筛选，null 表示「未归类」视图
     private val _selectedFolderId = MutableStateFlow<Uuid?>(null)
     val selectedFolderId: StateFlow<Uuid?> = _selectedFolderId.asStateFlow()
@@ -66,6 +72,38 @@ class ChatDrawerVM(
     // 当前助手的文件夹列表（Room Flow，增删改自动刷新）
     val folders: StateFlow<List<Folder>> = assistantIdFlow
         .flatMapLatest { folderRepo.getFoldersOfAssistant(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // 分组列表的折叠状态，键是文件夹 id 字符串或 UNGROUPED_GROUP_KEY；缺席即展开
+    private val _collapsedGroupKeys = MutableStateFlow<Set<String>>(emptySet())
+    val collapsedGroupKeys: StateFlow<Set<String>> = _collapsedGroupKeys.asStateFlow()
+
+    /**
+     * 分组列表的数据。只在分组样式开启时查询，关闭时返回空表，避免白跑一次全量查询。
+     * 组头名称用文件夹自己的 name，不取工作区目录名。
+     */
+    val groupedConversations: StateFlow<List<ConversationGroup>> = combine(
+        assistantIdFlow,
+        folders,
+        sortOrderFlow,
+        groupedListFlow,
+    ) { assistantId, folderList, sortOrder, grouped ->
+        GroupedQuery(assistantId, folderList, sortOrder, grouped)
+    }
+        .flatMapLatest { query ->
+            if (!query.grouped) {
+                flowOf(emptyList())
+            } else {
+                conversationRepo.getConversationSummariesOfAssistant(query.assistantId, query.sortOrder)
+                    .map { conversations ->
+                        buildConversationGroups(
+                            folders = query.folders,
+                            conversations = conversations,
+                            ungroupedName = context.getString(R.string.chat_page_group_ungrouped),
+                        )
+                    }
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // 当前助手的记忆库是否正在后台整理；没开记忆的助手即使共用的全局记忆库在整理也不显示
@@ -84,13 +122,15 @@ class ChatDrawerVM(
         assistantIdFlow,
         conversationRepo.getAllIdsFlow(),
         _selectedFolderId,
-    ) { drafts, assistantId, persistedIds, folderId ->
+        groupedListFlow,
+    ) { drafts, assistantId, persistedIds, folderId, grouped ->
         drafts.entries
             .asSequence()
             .filter {
                 it.key !in persistedIds &&
                     it.value.assistantId == assistantId.toString() &&
-                    it.value.folderId == folderId?.toString()
+                    // 分组样式一次显示全部文件夹，草稿不再按选中文件夹筛选
+                    (grouped || it.value.folderId == folderId?.toString())
             }
             .sortedByDescending { it.value.updatedAt }
             .mapNotNull { entry ->
@@ -159,6 +199,7 @@ class ChatDrawerVM(
         viewModelScope.launch {
             assistantIdFlow.collect {
                 _selectedFolderId.value = null
+                _collapsedGroupKeys.value = emptySet()
             }
         }
     }
@@ -170,6 +211,13 @@ class ChatDrawerVM(
 
     fun selectFolder(folderId: Uuid?) {
         _selectedFolderId.value = folderId
+    }
+
+    /** 折叠或展开一个分组。 */
+    fun toggleGroup(key: String) {
+        _collapsedGroupKeys.update { collapsed ->
+            if (key in collapsed) collapsed - key else collapsed + key
+        }
     }
 
     fun createFolder(name: String) {
@@ -234,4 +282,11 @@ class ChatDrawerVM(
             else -> date.toLocalString(date.year != today.year)
         }
     }
+
+    private data class GroupedQuery(
+        val assistantId: Uuid,
+        val folders: List<Folder>,
+        val sortOrder: ConversationSortOrder,
+        val grouped: Boolean,
+    )
 }

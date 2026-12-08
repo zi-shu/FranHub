@@ -30,6 +30,7 @@ import me.rerere.rikkahub.web.dto.WebAuthTokenRequest
 import me.rerere.rikkahub.web.dto.WebAuthTokenResponse
 import me.rerere.rikkahub.web.routes.aiIconRoutes
 import me.rerere.rikkahub.web.routes.assetsRoutes
+import me.rerere.rikkahub.web.routes.bundleRoutes
 import me.rerere.rikkahub.web.routes.conversationRoutes
 import me.rerere.rikkahub.web.routes.eventsRoutes
 import me.rerere.rikkahub.web.routes.filesRoutes
@@ -170,6 +171,15 @@ fun Application.configureWebApi(
                     filesRoutes(filesManager, context)
                     assetsRoutes(context)
                     workspaceRoutes(workspaceRepository, workspaceManager)
+                    bundleRoutes(
+                        workspaceRepository,
+                        workspaceManager,
+                        chatService,
+                        conversationRepo,
+                        folderRepo,
+                        settingsStore,
+                        workspaceDirectoryService,
+                    )
                     handoffRoutes(
                         chatService,
                         conversationRepo,
@@ -186,6 +196,15 @@ fun Application.configureWebApi(
                 filesRoutes(filesManager, context)
                 assetsRoutes(context)
                 workspaceRoutes(workspaceRepository, workspaceManager)
+                bundleRoutes(
+                    workspaceRepository,
+                    workspaceManager,
+                    chatService,
+                    conversationRepo,
+                    folderRepo,
+                    settingsStore,
+                    workspaceDirectoryService,
+                )
                 handoffRoutes(
                     chatService,
                     conversationRepo,

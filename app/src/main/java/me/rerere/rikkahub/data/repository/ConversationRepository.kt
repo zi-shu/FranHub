@@ -81,6 +81,22 @@ class ConversationRepository(
         }
     }
 
+    /**
+     * 当前助手的全部会话摘要，供分组列表一次性分组用。
+     * 只取轻量字段，不含消息节点。
+     */
+    fun getConversationSummariesOfAssistant(
+        assistantId: Uuid,
+        sortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    ): Flow<List<Conversation>> = conversationDAO
+        .getConversationSummariesOfAssistant(
+            assistantId = assistantId.toString(),
+            sortByCreateTime = sortOrder == ConversationSortOrder.CREATE_TIME,
+        )
+        .map { entities ->
+            entities.map { entity -> conversationSummaryToConversation(entity) }
+        }
+
     fun getUnfiledConversationsOfAssistantPaging(
         assistantId: Uuid,
         sortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
@@ -377,6 +393,17 @@ class ConversationRepository(
 
     /** 已落库会话的 id 集合，Room Flow，增删自动刷新。用于把草稿会话和已落库会话区分开。 */
     fun getAllIdsFlow(): Flow<Set<String>> = conversationDAO.getAllIdsFlow().map { it.toSet() }
+
+    /** 全量会话 id，按工作区导出整包会话时用。 */
+    suspend fun getAllConversationIds(): List<String> = conversationDAO.getAllIds()
+
+    /** 某个会话文件夹下的会话数，文件夹列表用。 */
+    suspend fun countConversationsInFolder(folderId: Uuid): Int =
+        conversationDAO.countByFolder(folderId.toString())
+
+    /** 某个会话文件夹下的会话 id。 */
+    suspend fun getConversationIdsInFolder(folderId: Uuid): List<String> =
+        conversationDAO.getIdsByFolder(folderId.toString())
 
     suspend fun rebuildAllIndexes(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }) {
         messageFtsManager.deleteAll()

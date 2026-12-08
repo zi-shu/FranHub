@@ -1998,4 +1998,7 @@
   <string name="workspace_detail_storage_path_unavailable">The folder does not exist, or all files access is not granted</string>
   <string name="workspace_terminal_mounts_unavailable">Mounted folders are unavailable: %1$s. Fix or remove them in the workspace settings.</string>
   <string name="workspace_terminal_start_failed">Failed to start the terminal</string>
+  <string name="chat_page_group_ungrouped">Ungrouped</string>
+  <string name="setting_display_page_grouped_conversation_list_title">Group conversations by folder</string>
+  <string name="setting_display_page_grouped_conversation_list_desc">List folder headers with their conversations underneath, DSH style. Tap a folder to fold it. Folder names stay as you typed them.</string>
 </resources>

@@ -204,6 +204,17 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             item {
                 CardGroup {
                     switchItem(
+                        checked = displaySetting.groupedConversationList,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(groupedConversationList = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_grouped_conversation_list_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_grouped_conversation_list_title)) },
+                    )
+                }
+            }
+
+            item {
+                CardGroup {
+                    switchItem(
                         checked = displaySetting.showThinkingContent,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showThinkingContent = it)) },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_thinking_content_desc)) },

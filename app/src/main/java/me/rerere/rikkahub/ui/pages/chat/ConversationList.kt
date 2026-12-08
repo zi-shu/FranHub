@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
@@ -256,12 +257,14 @@ private fun PinnedHeader(
 }
 
 @Composable
-private fun ConversationItem(
+internal fun ConversationItem(
     conversation: Conversation,
     draft: ChatDraftEntry?,
     selected: Boolean,
     loading: Boolean,
     modifier: Modifier = Modifier,
+    /** 内容整体向右缩进，用于分组列表里表示会话从属于上方的文件夹。 */
+    contentIndent: Dp = 0.dp,
     onDelete: (Conversation) -> Unit = {},
     onRegenerateTitle: (Conversation) -> Unit = {},
     onPin: (Conversation) -> Unit = {},
@@ -297,7 +300,7 @@ private fun ConversationItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(start = 12.dp + contentIndent, end = 12.dp, top = 6.dp, bottom = 6.dp),
         ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

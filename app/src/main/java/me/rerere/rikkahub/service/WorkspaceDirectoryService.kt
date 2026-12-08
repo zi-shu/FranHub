@@ -11,13 +11,13 @@ import me.rerere.workspace.WorkspaceManager
 import java.io.File
 
 /**
- * 把会话的默认工作目录落到「助手 / 文件夹」两级目录上。
+ * 计算会话的默认工作目录。
  *
- * 只做两件事：
- * 1. 会话没设过工作目录时，算出默认值 `<工作区根>/<助手>/<文件夹>`。
- * 2. 在宿主侧把该目录建出来，rootfs 里的 `/workspace` 立刻可见。
- *
- * 不搬文件、不删目录、不改数据库。用户自己设过的工作目录原样保留。
+ * resolveCwd 只算路径、不落盘：归入文件夹时是 `<助手>/<文件夹>/<会话名>`，
+ * 未归组时是 `<助手>/<会话名>`，会话名用标题快照加 id 后缀。
+ * 目录在首次 write_file / edit_file / shell 时才由 ensureDirectory 懒建，
+ * cwd 由 ChatService.materializeWorkspaceCwd 落库一次，之后不因标题变化而改名。
+ * 不搬文件、不删目录。用户自己设过的工作目录原样保留。
  */
 class WorkspaceDirectoryService(
     private val folderRepository: FolderRepository,
@@ -32,22 +32,23 @@ class WorkspaceDirectoryService(
     suspend fun resolveCwd(conversation: Conversation, assistant: Assistant): String? {
         // 会话配置快照是后加的，老会话没有它；这时以助手自身的工作区绑定为准，
         // 否则老会话解析不出工作区，会退回到未设置状态。
-        val workspaceId = assistant.workspaceId ?: return conversation.workspaceCwd
+        if (assistant.workspaceId == null) return conversation.workspaceCwd
+        val stored = conversation.workspaceCwd?.trim().orEmpty()
+        if (stored.isNotEmpty()) return stored
         val folder = conversation.folderId?.let { folderRepository.getFolderById(it) }
-        val cwd = WorkspaceDirectoryNaming.resolveCwd(
-            storedCwd = conversation.workspaceCwd,
+        // 会话目录懒建：这里只算路径不落盘。首次 write_file/edit_file/shell 时才建目录并落库。
+        return WorkspaceDirectoryNaming.sessionCwd(
             assistantName = assistant.name,
             assistantId = assistant.id.toString(),
             folderName = folder?.name,
             folderId = folder?.id?.toString(),
+            sessionTitle = conversation.title,
+            sessionId = conversation.id.toString(),
         )
-        if (!conversation.workspaceCwd.isNullOrBlank()) return cwd
-        ensureDirectory(workspaceId.toString(), cwd)
-        return cwd
     }
 
     /** 在工作区文件区里建出目录。远端工作区没有本地目录，跳过。 */
-    private suspend fun ensureDirectory(workspaceId: String, cwd: String) = withContext(Dispatchers.IO) {
+    suspend fun ensureDirectory(workspaceId: String, cwd: String) = withContext(Dispatchers.IO) {
         val relative = WorkspaceDirectoryNaming.relativeToWorkspaceRoot(cwd)
         if (relative.isEmpty()) return@withContext
         val workspace = workspaceRepository.getById(workspaceId) ?: return@withContext

@@ -268,6 +268,32 @@ fun SettingWebPage() {
                         },
                     )
                     item(
+                        headlineContent = { Text("DSH 同步模式") },
+                        supportingContent = {
+                            Text(
+                                if (serverState.isRunning) {
+                                    "允许电脑通过局域网整包拉取或推送工作区（含二进制）。关闭时整包接口返回 403"
+                                } else {
+                                    "Web 服务器未运行。启动服务后才能开启"
+                                }
+                            )
+                        },
+                        trailingContent = {
+                            Switch(
+                                // 服务没跑时强制显示为关，避免出现「已开启但根本没在监听」的假状态
+                                checked = serverState.isRunning && settings.webServerDshSyncMode,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        settingsStore.update {
+                                            it.copy(webServerDshSyncMode = checked)
+                                        }
+                                    }
+                                },
+                                enabled = serverState.isRunning,
+                            )
+                        },
+                    )
+                    item(
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable_desc)) },
                         trailingContent = {

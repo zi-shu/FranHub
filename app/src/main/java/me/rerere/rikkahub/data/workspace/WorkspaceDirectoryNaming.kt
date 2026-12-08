@@ -50,6 +50,9 @@ object WorkspaceDirectoryNaming {
     fun folderSegment(folderName: String, folderId: String): String =
         segment(folderName, "folder", folderId)
 
+    fun sessionSegment(sessionTitle: String, sessionId: String): String =
+        segment(sessionTitle, "session", sessionId)
+
     /**
      * 会话默认工作目录的相对片段。
      *
@@ -85,6 +88,21 @@ object WorkspaceDirectoryNaming {
         if (stored.isNotEmpty()) return stored
         return "$WORKSPACE_ROOT/${relativeCwd(assistantName, assistantId, folderName, folderId)}"
     }
+
+    /**
+     * 会话默认工作目录：归入文件夹时是 `<助手>/<文件夹>/<会话名>`，
+     * 未归组时是 `<助手>/<会话名>`。会话名用标题快照加 id 后缀，稳定且可读。
+     * 只算路径，不落盘；目录由首次写入时懒建。
+     */
+    fun sessionCwd(
+        assistantName: String,
+        assistantId: String,
+        folderName: String?,
+        folderId: String?,
+        sessionTitle: String,
+        sessionId: String,
+    ): String = "$WORKSPACE_ROOT/${relativeCwd(assistantName, assistantId, folderName, folderId)}/" +
+        sessionSegment(sessionTitle, sessionId)
 
     /** 由 rootfs 路径取其中的相对片段，用于在宿主侧定位目录。 */
     fun relativeToWorkspaceRoot(rootfsPath: String): String =

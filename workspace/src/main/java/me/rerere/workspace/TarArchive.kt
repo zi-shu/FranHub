@@ -59,6 +59,19 @@ object TarArchive {
         }
 
         /**
+         * 直接从一个文件写入条目，不把文件读进内存。
+         *
+         * 大小取文件长度；内容按块拷贝，写完补空块对齐。大文件（视频、数据集）走这一条。
+         */
+        fun file(name: String, file: File, mode: Int = 420, mtime: Long = file.lastModified()) {
+            val size = file.length()
+            writeHeader(name, TYPE_FILE, size, mode, mtime, "", output)
+            // copyExactly 内部已按 size 补空块对齐，这里再补一次会让条目间多出一段零块，
+            // 产出非标准 tar（标准读取器按 size+单倍 padding 定位下一条目，会错位）。
+            copyExactly(file, size, output)
+        }
+
+        /**
          * 把一个目录树按 [prefix] 前缀追加进容器。
          *
          * [filter] 收到相对 [sourceDir] 的路径，与备份统计用同一套排除规则。

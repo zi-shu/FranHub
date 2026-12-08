@@ -30,6 +30,14 @@ interface ConversationDAO {
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
 
     @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+    )
+    fun getConversationSummariesOfAssistant(
+        assistantId: String,
+        sortByCreateTime: Boolean,
+    ): Flow<List<LightConversationEntity>>
+
+    @Query(
         "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
     )
     fun getUnfiledConversationsOfAssistantPaging(
@@ -143,6 +151,12 @@ interface ConversationDAO {
 
     @Query("SELECT COUNT(*) FROM conversationentity")
     suspend fun countAll(): Int
+
+    @Query("SELECT COUNT(*) FROM conversationentity WHERE folder_id = :folderId")
+    suspend fun countByFolder(folderId: String): Int
+
+    @Query("SELECT id FROM conversationentity WHERE folder_id = :folderId")
+    suspend fun getIdsByFolder(folderId: String): List<String>
 
     @Query("SELECT assistant_id AS assistantId, COUNT(*) AS count FROM conversationentity GROUP BY assistant_id")
     suspend fun countByAssistant(): List<AssistantConversationCount>

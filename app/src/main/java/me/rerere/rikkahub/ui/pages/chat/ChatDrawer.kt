@@ -131,6 +131,10 @@ fun ChatDrawerContent(
     val memoryDreaming by drawerVm.memoryDreaming.collectAsStateWithLifecycle()
     val draftConversations by drawerVm.draftConversations.collectAsStateWithLifecycle()
     val drafts by drawerVm.drafts.collectAsStateWithLifecycle()
+    // 分组列表样式（DSH 风格）：按文件夹分段，不再用顶部标签筛选
+    val groupedList = settings.displaySetting.groupedConversationList
+    val groupedConversations by drawerVm.groupedConversations.collectAsStateWithLifecycle()
+    val collapsedGroupKeys by drawerVm.collapsedGroupKeys.collectAsStateWithLifecycle()
     val conversationListState = rememberLazyListState(
         initialFirstVisibleItemIndex = drawerVm.scrollIndex,
         initialFirstVisibleItemScrollOffset = drawerVm.scrollOffset,
@@ -279,15 +283,21 @@ fun ChatDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FolderBar(
-                    folders = folders,
-                    selectedFolderId = selectedFolderId,
-                    onSelect = { drawerVm.selectFolder(it) },
-                    onCreate = { showCreateFolderDialog = true },
-                    onRename = { folderToRename = it },
-                    onDelete = { folderToDelete = it },
-                    modifier = Modifier.weight(1f),
-                )
+                if (groupedList) {
+                    // 分组样式下文件夹已经作为分组出现，这里只留新建入口
+                    Spacer(Modifier.weight(1f))
+                    FolderAddButton(onClick = { showCreateFolderDialog = true })
+                } else {
+                    FolderBar(
+                        folders = folders,
+                        selectedFolderId = selectedFolderId,
+                        onSelect = { drawerVm.selectFolder(it) },
+                        onCreate = { showCreateFolderDialog = true },
+                        onRename = { folderToRename = it },
+                        onDelete = { folderToDelete = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
                 ConversationSortButton(
                     sortOrder = settings.displaySetting.conversationSortOrder,
@@ -318,54 +328,90 @@ fun ChatDrawerContent(
                 drawerHeader()
             }
 
-            ConversationList(
-                current = current,
-                conversations = conversations,
-                conversationJobs = conversationJobs.keys,
-                drafts = drafts,
-                listState = conversationListState,
-                header = if (scrollableHeader) drawerHeader else null,
-                draftSection = if (draftConversations.isNotEmpty()) {
-                    {
-                        DraftConversationSection(
-                            items = draftConversations,
-                            onOpen = { navigateToChatPage(navController, it) },
-                            onDelete = { drawerVm.deleteDraft(it) },
-                        )
-                    }
-                } else {
-                    null
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                onClick = {
-                    navigateToChatPage(navController, it.id)
-                },
-                onRegenerateTitle = {
-                    vm.generateTitle(it, true)
-                },
-                onDelete = {
-                    scope.launch {
-                        vm.deleteConversation(it).join()
-                        conversations.refresh()
-                        if (it.id == current.id) {
-                            navigateToChatPage(navController)
-                        }
-                    }
-                },
-                onPin = {
-                    vm.updatePinnedStatus(it)
-                },
-                onMoveToAssistant = {
-                    conversationToMove = it
-                    showMoveToAssistantSheet = true
-                },
-                onMoveToFolder = {
-                    conversationToMoveFolder = it
-                    showMoveToFolderSheet = true
+            val draftSection: (@Composable () -> Unit)? = if (draftConversations.isNotEmpty()) {
+                {
+                    DraftConversationSection(
+                        items = draftConversations,
+                        onOpen = { navigateToChatPage(navController, it) },
+                        onDelete = { drawerVm.deleteDraft(it) },
+                    )
                 }
-            )
+            } else {
+                null
+            }
+
+            val listModifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+            val onConversationDelete: (Conversation) -> Unit = { conversation ->
+                scope.launch {
+                    vm.deleteConversation(conversation).join()
+                    conversations.refresh()
+                    if (conversation.id == current.id) {
+                        navigateToChatPage(navController)
+                    }
+                }
+            }
+            val onConversationMoveToAssistant: (Conversation) -> Unit = { conversation ->
+                conversationToMove = conversation
+                showMoveToAssistantSheet = true
+            }
+            val onConversationMoveToFolder: (Conversation) -> Unit = { conversation ->
+                conversationToMoveFolder = conversation
+                showMoveToFolderSheet = true
+            }
+
+            if (groupedList) {
+                GroupedConversationList(
+                    current = current,
+                    groups = groupedConversations,
+                    collapsedGroupKeys = collapsedGroupKeys,
+                    onToggleGroup = { drawerVm.toggleGroup(it) },
+                    conversationJobs = conversationJobs.keys,
+                    drafts = drafts,
+                    listState = conversationListState,
+                    modifier = listModifier,
+                    header = if (scrollableHeader) drawerHeader else null,
+                    draftSection = draftSection,
+                    onRenameFolder = { folderToRename = it },
+                    onDeleteFolder = { folderToDelete = it },
+                    onClick = {
+                        navigateToChatPage(navController, it.id)
+                    },
+                    onRegenerateTitle = {
+                        vm.generateTitle(it, true)
+                    },
+                    onDelete = onConversationDelete,
+                    onPin = {
+                        vm.updatePinnedStatus(it)
+                    },
+                    onMoveToAssistant = onConversationMoveToAssistant,
+                    onMoveToFolder = onConversationMoveToFolder,
+                )
+            } else {
+                ConversationList(
+                    current = current,
+                    conversations = conversations,
+                    conversationJobs = conversationJobs.keys,
+                    drafts = drafts,
+                    listState = conversationListState,
+                    header = if (scrollableHeader) drawerHeader else null,
+                    draftSection = draftSection,
+                    modifier = listModifier,
+                    onClick = {
+                        navigateToChatPage(navController, it.id)
+                    },
+                    onRegenerateTitle = {
+                        vm.generateTitle(it, true)
+                    },
+                    onDelete = onConversationDelete,
+                    onPin = {
+                        vm.updatePinnedStatus(it)
+                    },
+                    onMoveToAssistant = onConversationMoveToAssistant,
+                    onMoveToFolder = onConversationMoveToFolder,
+                )
+            }
 
             if (memoryDreaming) {
                 MemoryDreamingEntry(
@@ -967,6 +1013,27 @@ private fun FolderBar(
                 selected = false,
                 onClick = onCreate,
                 onLongClick = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderAddButton(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Tooltip(
+            tooltip = { Text(stringResource(R.string.chat_page_create_folder)) }
+        ) {
+            Icon(
+                imageVector = HugeIcons.FolderAdd,
+                contentDescription = stringResource(R.string.chat_page_create_folder),
+                modifier = Modifier
+                    .padding(8.dp)
+                    .size(16.dp),
             )
         }
     }

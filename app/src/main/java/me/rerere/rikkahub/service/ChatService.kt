@@ -1237,6 +1237,18 @@ class ChatService(
         }
     }
 
+    /** 首次使用工作区时把默认会话目录落库；已落过则不覆盖，保证标题改后目录名不变。 */
+    suspend fun materializeWorkspaceCwd(conversationId: Uuid, workspaceCwd: String?) {
+        withLoadedSession(conversationId) { session ->
+            if (session.state.value.workspaceCwd.isNullOrBlank()) {
+                session.updateMetadata(
+                    transform = { it.copy(workspaceCwd = workspaceCwd) },
+                    persist = conversationRepo::updateConversationConfig,
+                )
+            }
+        }
+    }
+
     suspend fun updateConversationSystemPrompt(conversationId: Uuid, systemPrompt: String?) {
         updateColumn(
             conversationId = conversationId,

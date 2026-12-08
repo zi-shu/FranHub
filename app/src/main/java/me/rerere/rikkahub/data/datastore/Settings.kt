@@ -86,6 +86,8 @@ data class Settings(
     val webServerLocalhostOnly: Boolean = false,
     /** 服务运行期间保持屏幕常亮。息屏会切断 Wi-Fi，局域网访问随之失效 */
     val webServerKeepScreenOn: Boolean = false,
+    /** 允许电脑通过局域网整包读写工作区（含二进制）。默认关闭，等于把整库读写交给局域网。 */
+    val webServerDshSyncMode: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
@@ -181,6 +183,11 @@ data class DisplaySetting(
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    /**
+     * 会话列表按文件夹分组展示（DSH 风格），关闭时沿用文件夹标签筛选。
+     * 用布尔值而不是枚举：旧版本读新配置时会被 ignoreUnknownKeys 忽略，不会因未知枚举值启动失败。
+     */
+    val groupedConversationList: Boolean = false,
 )
 
 @Serializable

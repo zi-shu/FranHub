@@ -177,7 +177,7 @@ private suspend fun requireWorkspace(workspaceRepository: WorkspaceRepository, i
  * 不失效的话，客户端刚推上去的文件在接下来 60 秒的清单里看不到，
  * 会被判成「手机已删」而反过来删掉本地文件。
  */
-private fun invalidateManifestCache(workspaceId: String) {
+internal fun invalidateManifestCache(workspaceId: String) {
     manifestCache.keys.removeIf { key -> key.startsWith("$workspaceId|") }
 }
 
