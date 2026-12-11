@@ -188,6 +188,7 @@ val appModule = module {
             draftStore = get(),
             subagentManager = get(),
             backgroundShellManager = get(),
+            workspaceDirectoryService = get(),
         )
     }
 

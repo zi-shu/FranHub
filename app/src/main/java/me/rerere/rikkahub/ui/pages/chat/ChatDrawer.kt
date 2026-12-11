@@ -361,6 +361,7 @@ fun ChatDrawerContent(
                 showMoveToFolderSheet = true
             }
 
+            // 分组样式下草稿进各自文件夹段，不再占用顶部草稿区
             if (groupedList) {
                 GroupedConversationList(
                     current = current,
@@ -372,9 +373,20 @@ fun ChatDrawerContent(
                     listState = conversationListState,
                     modifier = listModifier,
                     header = if (scrollableHeader) drawerHeader else null,
-                    draftSection = draftSection,
                     onRenameFolder = { folderToRename = it },
                     onDeleteFolder = { folderToDelete = it },
+                    onNewConversationInFolder = { folder ->
+                        navigateToChatPage(navController, folderId = folder.id)
+                    },
+                    onOpenDraft = { draft ->
+                        // 带上草稿所属文件夹，避免打开后又被置回未分组
+                        navigateToChatPage(
+                            navController,
+                            chatId = draft.conversationId,
+                            folderId = draft.folderId,
+                        )
+                    },
+                    onDeleteDraft = { drawerVm.deleteDraft(it) },
                     onClick = {
                         navigateToChatPage(navController, it.id)
                     },
@@ -1228,16 +1240,17 @@ private fun DraftConversationSection(
 }
 
 @Composable
-private fun DraftConversationRow(
+internal fun DraftConversationRow(
     draft: DraftConversationItem,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focusManager = LocalFocusManager.current
     var showDropdownMenu by remember { mutableStateOf(false) }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(50f))
             .combinedClickable(
                 interactionSource = interactionSource,

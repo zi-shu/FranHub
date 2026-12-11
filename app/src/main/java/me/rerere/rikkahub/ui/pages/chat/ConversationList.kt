@@ -85,6 +85,8 @@ data class DraftConversationItem(
     val conversationId: Uuid,
     val text: String,
     val updatedAt: Long,
+    /** 草稿所属文件夹。null 表示未归类。 */
+    val folderId: Uuid? = null,
 )
 
 @Composable

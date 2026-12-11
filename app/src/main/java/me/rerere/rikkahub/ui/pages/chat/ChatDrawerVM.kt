@@ -78,45 +78,9 @@ class ChatDrawerVM(
     private val _collapsedGroupKeys = MutableStateFlow<Set<String>>(emptySet())
     val collapsedGroupKeys: StateFlow<Set<String>> = _collapsedGroupKeys.asStateFlow()
 
-    /**
-     * 分组列表的数据。只在分组样式开启时查询，关闭时返回空表，避免白跑一次全量查询。
-     * 组头名称用文件夹自己的 name，不取工作区目录名。
-     */
-    val groupedConversations: StateFlow<List<ConversationGroup>> = combine(
-        assistantIdFlow,
-        folders,
-        sortOrderFlow,
-        groupedListFlow,
-    ) { assistantId, folderList, sortOrder, grouped ->
-        GroupedQuery(assistantId, folderList, sortOrder, grouped)
-    }
-        .flatMapLatest { query ->
-            if (!query.grouped) {
-                flowOf(emptyList())
-            } else {
-                conversationRepo.getConversationSummariesOfAssistant(query.assistantId, query.sortOrder)
-                    .map { conversations ->
-                        buildConversationGroups(
-                            folders = query.folders,
-                            conversations = conversations,
-                            ungroupedName = context.getString(R.string.chat_page_group_ungrouped),
-                        )
-                    }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // 当前助手的记忆库是否正在后台整理；没开记忆的助手即使共用的全局记忆库在整理也不显示
-    val memoryDreaming: StateFlow<Boolean> = settingsStore.settingsFlow
-        .map { settings -> settings.getCurrentAssistant().takeIf { it.enableMemory }?.memoryId }
-        .distinctUntilChanged()
-        .flatMapLatest { memoryId ->
-            if (memoryId == null) flowOf(false) else memoryConsolidationScheduler.statusOf(memoryId).map { it.running }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    // 未发送过消息的新会话留下的输入草稿，按当前文件夹筛选后显示在抽屉列表顶部。
-    // 会话落库后从草稿区移出，改为在会话列表对应那一行显示草稿文本。
+    // 未发送过消息的新会话留下的输入草稿。老样式按当前文件夹筛选后显示在抽屉顶部，
+    // 分组样式把它们放回各自所属的文件夹段。会话落库后从草稿区移出，
+    // 改为在会话列表对应那一行显示草稿文本。
     val draftConversations: StateFlow<List<DraftConversationItem>> = combine(
         draftStore.drafts,
         assistantIdFlow,
@@ -139,11 +103,53 @@ class ChatDrawerVM(
                         conversationId = id,
                         text = entry.value.text,
                         updatedAt = entry.value.updatedAt,
+                        folderId = entry.value.folderId?.let { runCatching { Uuid.parse(it) }.getOrNull() },
                     )
                 }
             }
             .toList()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * 分组列表的数据。只在分组样式开启时查询，关闭时返回空表，避免白跑一次全量查询。
+     * 组头名称用文件夹自己的 name，不取工作区目录名。
+     * 草稿与会话分开收：草稿变化只重组分段，不重启一次会话全量查询。
+     */
+    val groupedConversations: StateFlow<List<ConversationGroup>> = combine(
+        assistantIdFlow,
+        folders,
+        sortOrderFlow,
+        groupedListFlow,
+    ) { assistantId, folderList, sortOrder, grouped ->
+        GroupedQuery(assistantId, folderList, sortOrder, grouped)
+    }
+        .flatMapLatest { query ->
+            if (!query.grouped) {
+                flowOf(emptyList())
+            } else {
+                combine(
+                    conversationRepo.getConversationSummariesOfAssistant(query.assistantId, query.sortOrder),
+                    draftConversations,
+                ) { conversations, drafts ->
+                    buildConversationGroups(
+                        folders = query.folders,
+                        conversations = conversations,
+                        ungroupedName = context.getString(R.string.chat_page_group_ungrouped),
+                        drafts = drafts,
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // 当前助手的记忆库是否正在后台整理；没开记忆的助手即使共用的全局记忆库在整理也不显示
+    val memoryDreaming: StateFlow<Boolean> = settingsStore.settingsFlow
+        .map { settings -> settings.getCurrentAssistant().takeIf { it.enableMemory }?.memoryId }
+        .distinctUntilChanged()
+        .flatMapLatest { memoryId ->
+            if (memoryId == null) flowOf(false) else memoryConsolidationScheduler.statusOf(memoryId).map { it.running }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     /** 全部草稿，key 为会话 id。会话列表用它给已落库会话显示行内草稿文本。 */
     val drafts: StateFlow<Map<String, ChatDraftEntry>> = draftStore.drafts

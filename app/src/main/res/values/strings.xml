@@ -1341,6 +1341,7 @@
   <string name="chat_page_rename">Rename</string>
   <string name="chat_page_folder_default">Chat</string>
   <string name="chat_page_folder_add">New</string>
+  <string name="chat_page_new_chat_in_folder">New chat in "%1$s"</string>
   <string name="chat_page_delete_folder_confirm">Delete folder "%1$s"? Conversations inside will not be deleted, only removed from the folder.</string>
   <string name="chat_page_delete_folder_generating">Some conversations in this folder are still generating. Please stop them before deleting.</string>
   <string name="assistant_page_context_message_limit">Context Message Limit</string>

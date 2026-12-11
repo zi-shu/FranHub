@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +37,7 @@ import me.rerere.hugeicons.stroke.ChevronRight
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FolderClosed
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.chat.ChatDraftEntry
@@ -42,9 +45,10 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Folder
 import kotlin.uuid.Uuid
 
-/** 分组列表展开后的行：文件夹组头，或组内的一个会话。 */
+/** 分组列表展开后的行：文件夹组头、组内草稿，或组内的一个会话。 */
 private sealed interface GroupRow {
     data class Header(val group: ConversationGroup, val expanded: Boolean) : GroupRow
+    data class Draft(val draft: DraftConversationItem) : GroupRow
     data class Session(val conversation: Conversation) : GroupRow
 }
 
@@ -56,6 +60,10 @@ private fun buildGroupRows(
         val expanded = group.key !in collapsedGroupKeys
         add(GroupRow.Header(group, expanded))
         if (expanded) {
+            // 还没发送过的草稿排在组内会话前面
+            group.drafts.forEach { draft ->
+                add(GroupRow.Draft(draft))
+            }
             group.conversations.forEach { conversation ->
                 add(GroupRow.Session(conversation))
             }
@@ -77,9 +85,11 @@ private fun buildGroupRows(
  * @param drafts 会话 id 到输入草稿的映射，用于行内草稿提示。
  * @param listState 列表滚动状态，抽屉里与滚动位置保存共用。
  * @param header 列表顶部固定内容（抽屉头部）。
- * @param draftSection 草稿区。
  * @param onRenameFolder 长按组头后重命名该文件夹，仅真实文件夹提供。
  * @param onDeleteFolder 长按组头后删除该文件夹，仅真实文件夹提供。
+ * @param onNewConversationInFolder 在某文件夹里新建会话，入口在真实文件夹组头名称的右侧。
+ * @param onOpenDraft 打开一条草稿所在的会话。
+ * @param onDeleteDraft 删除一条草稿。
  */
 @Composable
 fun GroupedConversationList(
@@ -92,9 +102,11 @@ fun GroupedConversationList(
     listState: LazyListState,
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
-    draftSection: (@Composable () -> Unit)? = null,
     onRenameFolder: (Folder) -> Unit = {},
     onDeleteFolder: (Folder) -> Unit = {},
+    onNewConversationInFolder: (Folder) -> Unit = {},
+    onOpenDraft: (DraftConversationItem) -> Unit = {},
+    onDeleteDraft: (Uuid) -> Unit = {},
     onClick: (Conversation) -> Unit = {},
     onDelete: (Conversation) -> Unit = {},
     onRegenerateTitle: (Conversation) -> Unit = {},
@@ -105,21 +117,26 @@ fun GroupedConversationList(
     val rows = remember(groups, collapsedGroupKeys) {
         buildGroupRows(groups, collapsedGroupKeys)
     }
-    val headerCount = (if (header != null) 1 else 0) + (if (draftSection != null) 1 else 0)
+    val headerCount = if (header != null) 1 else 0
     var hasScrolledToCurrent by remember(current.id) { mutableStateOf(false) }
 
     // 当前会话所在组若处于折叠状态，先展开；只做一次，之后尊重用户的折叠操作
     LaunchedEffect(current.id, rows.size, hasScrolledToCurrent) {
         if (hasScrolledToCurrent) return@LaunchedEffect
         val owner = groups.firstOrNull { group ->
-            group.conversations.any { it.id == current.id }
+            group.conversations.any { it.id == current.id } ||
+                group.drafts.any { it.conversationId == current.id }
         } ?: return@LaunchedEffect
         if (owner.key in collapsedGroupKeys) {
             onToggleGroup(owner.key)
             return@LaunchedEffect
         }
         val rowIndex = rows.indexOfFirst { row ->
-            row is GroupRow.Session && row.conversation.id == current.id
+            when (row) {
+                is GroupRow.Session -> row.conversation.id == current.id
+                is GroupRow.Draft -> row.draft.conversationId == current.id
+                is GroupRow.Header -> false
+            }
         }
         if (rowIndex < 0) return@LaunchedEffect
         val targetIndex = rowIndex + headerCount
@@ -138,12 +155,6 @@ fun GroupedConversationList(
         if (header != null) {
             item(key = "header", contentType = "header") {
                 header()
-            }
-        }
-
-        if (draftSection != null) {
-            item(key = "draft_section", contentType = "draft_section") {
-                draftSection()
             }
         }
 
@@ -171,12 +182,14 @@ fun GroupedConversationList(
             key = { index ->
                 when (val row = rows[index]) {
                     is GroupRow.Header -> "group_${row.group.key}"
+                    is GroupRow.Draft -> "draft_${row.draft.conversationId}"
                     is GroupRow.Session -> row.conversation.id.toString()
                 }
             },
             contentType = { index ->
                 when (rows[index]) {
                     is GroupRow.Header -> "group_header"
+                    is GroupRow.Draft -> "draft"
                     is GroupRow.Session -> "session"
                 }
             },
@@ -189,10 +202,25 @@ fun GroupedConversationList(
                         onToggle = { onToggleGroup(row.group.key) },
                         onRenameFolder = onRenameFolder,
                         onDeleteFolder = onDeleteFolder,
+                        onNewConversation = row.group.folder?.let { folder ->
+                            { onNewConversationInFolder(folder) }
+                        },
                         // 组与组之间多留一点距离，组内会话按 2dp 靠紧
                         modifier = Modifier
                             .animateItem()
                             .then(if (index > 0) Modifier.padding(top = 8.dp) else Modifier),
+                    )
+                }
+
+                is GroupRow.Draft -> {
+                    DraftConversationRow(
+                        draft = row.draft,
+                        onOpen = { onOpenDraft(row.draft) },
+                        onDelete = { onDeleteDraft(row.draft.conversationId) },
+                        // 与组内会话同样的缩进，表示从属于上方文件夹
+                        modifier = Modifier
+                            .animateItem()
+                            .padding(start = 14.dp),
                     )
                 }
 
@@ -219,7 +247,8 @@ fun GroupedConversationList(
 
 /**
  * 组头：文件夹图标、文件夹名、折叠箭头。
- * 点一下折叠或展开；长按真实文件夹弹出重命名与删除。未归类段没有长按菜单。
+ * 点一下折叠或展开；长按真实文件夹弹出重命名与删除。
+ * 真实文件夹的名称右侧还有新建会话入口，未归类段没有长按菜单，也没有新建入口。
  */
 @Composable
 private fun FolderGroupHeader(
@@ -228,6 +257,7 @@ private fun FolderGroupHeader(
     onToggle: () -> Unit,
     onRenameFolder: (Folder) -> Unit,
     onDeleteFolder: (Folder) -> Unit,
+    onNewConversation: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val folder = group.folder
@@ -268,6 +298,25 @@ private fun FolderGroupHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (onNewConversation != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onNewConversation),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.MessageAdd01,
+                            contentDescription = stringResource(
+                                R.string.chat_page_new_chat_in_folder,
+                                group.name,
+                            ),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Icon(
                     imageVector = HugeIcons.ChevronRight,
                     contentDescription = null,

@@ -124,6 +124,7 @@ class ChatService(
     private val subagentManager: SubagentManager,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val workspaceDirectoryService: WorkspaceDirectoryService,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -1312,17 +1313,32 @@ class ChatService(
     /**
      * 移动会话到文件夹（folderId 为 null 表示移出到未归类）。
      * 有 session 的会话先改内存，免得之后整份落库时写回旧的文件夹；没有的只改这一列，不必加载整个会话。
+     * 会话还没用过工作区时，工作目录跟着文件夹一起换；写过文件的保持原目录，只换归档。
      */
     suspend fun moveConversationToFolder(conversationId: Uuid, folderId: Uuid?) {
+        // 先按当前（内存优先）状态算新目录，之后再改 folderId
+        val current = getConversation(conversationId)
+        val assistant = current?.let { settingsStore.settingsFlow.value.getAssistantOf(it) }
+        val newCwd = if (current != null && assistant != null) {
+            workspaceDirectoryService.rehomeCwdForFolderMove(current, assistant, folderId)
+        } else {
+            null
+        }
         if (sessionManager.get(conversationId) == null) {
             conversationRepo.updateConversationFolderId(conversationId, folderId)
+            if (newCwd != null && current != null) {
+                conversationRepo.updateConversationConfig(current.copy(folderId = folderId, workspaceCwd = newCwd))
+            }
             // 写库期间页面可能刚好打开了这个会话，加载时读到的可能是旧值，再同步一次内存
             if (sessionManager.get(conversationId) == null) return
         }
         updateConversationMetadata(
             conversationId = conversationId,
-            transform = { it.copy(folderId = folderId) },
-            persist = { conversationRepo.updateConversationFolderId(conversationId, folderId) },
+            transform = { it.copy(folderId = folderId, workspaceCwd = newCwd ?: it.workspaceCwd) },
+            persist = {
+                conversationRepo.updateConversationFolderId(conversationId, folderId)
+                if (newCwd != null) conversationRepo.updateConversationConfig(it)
+            },
         )
     }
 

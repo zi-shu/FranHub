@@ -1321,6 +1321,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="chat_page_rename">重命名</string>
   <string name="chat_page_folder_default">聊天</string>
   <string name="chat_page_folder_add">新建</string>
+  <string name="chat_page_new_chat_in_folder">在 "%1$s" 中新建聊天</string>
   <string name="chat_page_delete_folder_confirm">删除文件夹 "%1$s"？其中的对话不会被删除，只会从文件夹中移除。</string>
   <string name="chat_page_delete_folder_generating">此文件夹中有对话仍在生成中，请停止后再删除。</string>
   <string name="assistant_page_context_message_limit">上下文消息限制</string>

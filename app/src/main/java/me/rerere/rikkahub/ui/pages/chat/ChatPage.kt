@@ -111,7 +111,13 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
 @Composable
-fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
+fun ChatPage(
+    id: Uuid,
+    text: String?,
+    files: List<Uri>,
+    nodeId: Uuid? = null,
+    folderId: String? = null,
+) {
     val vm: ChatVM = koinViewModel(
         parameters = {
             parametersOf(id.toString())
@@ -129,11 +135,15 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
 
-    // 新会话发出第一条消息前，跟随抽屉当前选中的文件夹（#2133）
+    // 新会话发出第一条消息前决定归入哪个文件夹：
+    // 从分组侧栏某文件夹的「新建」进来时用路由带的文件夹，其余情况跟随抽屉选中的文件夹（#2133）
+    val routeFolderId = remember(folderId) {
+        folderId?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+    }
     val drawerVm: ChatDrawerVM = koinViewModel(viewModelStoreOwner = LocalContext.current as ComponentActivity)
     val selectedFolderId by drawerVm.selectedFolderId.collectAsStateWithLifecycle()
-    LaunchedEffect(selectedFolderId) {
-        vm.updateDraftFolder(selectedFolderId)
+    LaunchedEffect(routeFolderId, selectedFolderId) {
+        vm.updateDraftFolder(routeFolderId ?: selectedFolderId)
     }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)

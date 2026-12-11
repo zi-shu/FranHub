@@ -6,9 +6,11 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.workspace.FolderMoveCwd
 import me.rerere.rikkahub.data.workspace.WorkspaceDirectoryNaming
 import me.rerere.workspace.WorkspaceManager
 import java.io.File
+import kotlin.uuid.Uuid
 
 /**
  * 计算会话的默认工作目录。
@@ -58,4 +60,52 @@ class WorkspaceDirectoryService(
             dir.mkdirs()
         }
     }
+
+    /**
+     * 会话换文件夹时，返回它应该改到的新工作目录；不该改时返回 null。
+     *
+     * 两个条件都满足才改：
+     * 1. 当前 cwd 还是按旧文件夹算出来的默认值（用户自设的目录不动）；
+     * 2. 旧目录不存在，或存在但里面没有任何文件（没写过东西，跟着走不会丢文件）。
+     *
+     * 用过工作区的会话保持原目录：文件留在原地，只换归档文件夹。
+     */
+    suspend fun rehomeCwdForFolderMove(
+        conversation: Conversation,
+        assistant: Assistant,
+        newFolderId: Uuid?,
+    ): String? {
+        val stored = conversation.workspaceCwd
+        if (stored.isNullOrBlank()) return null
+        val workspaceId = conversation.config?.workspaceId ?: assistant.workspaceId ?: return null
+        val oldFolder = conversation.folderId?.let { folderRepository.getFolderById(it) }
+        val newFolder = newFolderId?.let { folderRepository.getFolderById(it) }
+        val next = FolderMoveCwd.decide(
+            storedCwd = stored,
+            assistantName = assistant.name,
+            assistantId = assistant.id.toString(),
+            oldFolderName = oldFolder?.name,
+            oldFolderId = oldFolder?.id?.toString(),
+            newFolderName = newFolder?.name,
+            newFolderId = newFolder?.id?.toString(),
+            sessionTitle = conversation.title,
+            sessionId = conversation.id.toString(),
+        ) ?: return null
+        if (!isDirectoryUnused(workspaceId.toString(), stored)) return null
+        return next
+    }
+
+    /** 目录不存在，或存在但没有任何普通文件（只剩空子目录也算没用过）。 */
+    private suspend fun isDirectoryUnused(workspaceId: String, rootfsCwd: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val relative = WorkspaceDirectoryNaming.relativeToWorkspaceRoot(rootfsCwd)
+            // /workspace 根不是会话目录，别把它判成「空的」
+            if (relative.isEmpty()) return@withContext false
+            val workspace = workspaceRepository.getById(workspaceId) ?: return@withContext true
+            if (!workspace.capabilities().localFiles) return@withContext true
+            val dir = File(workspaceManager.filesDir(workspace.root), relative)
+            if (!dir.exists()) return@withContext true
+            if (!dir.isDirectory) return@withContext false
+            dir.walkTopDown().none { it.isFile }
+        }
 }

@@ -26,6 +26,14 @@ class ConversationGroupingTest {
         folderId = folderId,
     )
 
+    private fun draft(text: String, folderId: Uuid? = null): DraftConversationItem =
+        DraftConversationItem(
+            conversationId = Uuid.random(),
+            text = text,
+            updatedAt = 0L,
+            folderId = folderId,
+        )
+
     @Test
     fun `folders keep their order and ungrouped sessions go last`() {
         val first = folder("LPR", sortIndex = 0)
@@ -114,5 +122,56 @@ class ConversationGroupingTest {
         )
 
         assertEquals(listOf(pinned, newer, older), groups[0].conversations)
+    }
+
+    @Test
+    fun `drafts go into their folder group`() {
+        val lpr = folder("LPR")
+        val inFolder = draft("hello", lpr.id)
+
+        val groups = buildConversationGroups(
+            folders = listOf(lpr),
+            conversations = emptyList(),
+            ungroupedName = "未分组",
+            drafts = listOf(inFolder),
+        )
+
+        assertEquals(1, groups.size)
+        assertEquals(listOf(inFolder), groups[0].drafts)
+        assertEquals(emptyList<Conversation>(), groups[0].conversations)
+    }
+
+    @Test
+    fun `ungrouped drafts create the ungrouped group`() {
+        val lpr = folder("LPR")
+        val loose = draft("hello")
+
+        val groups = buildConversationGroups(
+            folders = listOf(lpr),
+            conversations = emptyList(),
+            ungroupedName = "未分组",
+            drafts = listOf(loose),
+        )
+
+        assertEquals(2, groups.size)
+        assertEquals("未分组", groups[1].name)
+        assertEquals(listOf(loose), groups[1].drafts)
+    }
+
+    @Test
+    fun `draft pointing at a deleted folder becomes ungrouped`() {
+        val lpr = folder("LPR")
+        val orphan = draft("hello", Uuid.random())
+
+        val groups = buildConversationGroups(
+            folders = listOf(lpr),
+            conversations = emptyList(),
+            ungroupedName = "未分组",
+            drafts = listOf(orphan),
+        )
+
+        assertEquals(2, groups.size)
+        assertEquals("未分组", groups[1].name)
+        assertEquals(listOf(orphan), groups[1].drafts)
     }
 }
