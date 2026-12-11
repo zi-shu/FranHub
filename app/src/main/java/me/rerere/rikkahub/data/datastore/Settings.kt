@@ -89,7 +89,6 @@ data class Settings(
     /** 允许电脑通过局域网整包读写工作区（含二进制）。默认关闭，等于把整库读写交给局域网。 */
     val webServerDshSyncMode: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
-    val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储

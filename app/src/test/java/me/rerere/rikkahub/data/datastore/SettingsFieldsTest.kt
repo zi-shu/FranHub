@@ -166,8 +166,9 @@ private val SAMPLE = Settings(
     webServerJwtEnabled = true,
     webServerAccessPassword = "secret",
     webServerLocalhostOnly = true,
+    webServerKeepScreenOn = true,
+    webServerDshSyncMode = true,
     backupReminderConfig = BackupReminderConfig(enabled = true),
-    sponsorAlertDismissedAt = 7,
 )
 
 private val STORED_KEYS = setOf(
@@ -218,9 +219,10 @@ private val STORED_KEYS = setOf(
     "web_server_jwt_enabled",
     "web_server_access_password",
     "web_server_localhost_only",
+    "web_server_keep_screen_on",
+    "web_server_dsh_sync_mode",
     "mode_injections",
     "lorebooks",
     "quick_messages",
     "backup_reminder_config",
-    "sponsor_alert_dismissed_at",
 )

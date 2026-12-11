@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.data.handoff
 
 import me.rerere.rikkahub.data.model.Folder
+import me.rerere.rikkahub.data.workspace.WorkspaceDirectoryNaming
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -51,20 +53,40 @@ class SessionBundleImportTest {
     }
 
     @Test
-    fun `导入会话挂到文件夹并把工作目录定在文件夹本身`() {
+    fun `导入会话挂到文件夹并把工作目录定在会话自己的目录`() {
         val conversation = buildImportedConversation(
             document = document(),
             folder = folder,
+            assistantName = "测试助手",
             workspaceId = workspaceId,
-            relativePath = "assistant-abc/folder-def",
         )
 
         assertNotNull(conversation)
         assertEquals(folder.id, conversation!!.folderId)
         assertEquals(folder.assistantId, conversation.assistantId)
-        assertEquals("/workspace/assistant-abc/folder-def", conversation.workspaceCwd)
+        val cwd = conversation.workspaceCwd!!
+        val folderCwd = WorkspaceDirectoryNaming.relativeCwd(
+            assistantName = "测试助手",
+            assistantId = folder.assistantId.toString(),
+            folderName = folder.name,
+            folderId = folder.id.toString(),
+        )
+        // 会话目录在同步单位（会话文件夹）之下，文件同步仍按文件夹整组走
+        assertTrue(cwd, cwd.startsWith("/workspace/$folderCwd/"))
+        assertNotEquals("/workspace/$folderCwd", cwd)
+        assertTrue(cwd, cwd.endsWith(sessionConversationId("dsh-session-1").toString().take(6)))
         assertEquals(2, conversation.messageNodes.size)
         assertEquals(workspaceId, conversation.config?.workspaceId)
+    }
+
+    @Test
+    fun `同名会话来自不同来源时落在不同目录`() {
+        val first = buildImportedConversation(document("dsh-session-1"), folder, "测试助手", workspaceId)
+        val second = buildImportedConversation(document("dsh-session-2"), folder, "测试助手", workspaceId)
+
+        assertNotNull(first)
+        assertNotNull(second)
+        assertNotEquals(first!!.workspaceCwd, second!!.workspaceCwd)
     }
 
     @Test
@@ -77,8 +99,8 @@ class SessionBundleImportTest {
                 ),
             ),
             folder = folder,
+            assistantName = "测试助手",
             workspaceId = workspaceId,
-            relativePath = "a/b",
         )
         assertEquals(1, conversation?.messageNodes?.size)
     }
@@ -88,8 +110,8 @@ class SessionBundleImportTest {
         val conversation = buildImportedConversation(
             document = document(messages = listOf(SessionBundleMessage("tool", "忽略"))),
             folder = folder,
+            assistantName = "测试助手",
             workspaceId = workspaceId,
-            relativePath = "a/b",
         )
         assertNull(conversation)
     }

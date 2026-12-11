@@ -175,13 +175,15 @@ fun Route.bundleRoutes(
             }
             val scope = resolveScope(request.folderId, request.path, settings, folderRepository)
             val rootDir = workspaceManager.filesDir(workspace.root).canonicalFile
-            val baseDir = resolveInside(rootDir, scope.relativePath)
-            if (!baseDir.isDirectory) {
-                throw NotFoundException("会话文件夹还没有文件：${scope.relativePath}")
-            }
+            val baseDir = resolveExportBaseDir(
+                rootDir = rootDir,
+                relativePath = scope.relativePath,
+                folderScoped = scope.folderId != null,
+            )
 
             val excludes = WorkspaceManifest.parseExcludes(request.exclude?.joinToString(","))
-            val files = if (!request.includeFiles) {
+            // 目录不存在时 baseDir 不是目录：folderId 来源按空文件集继续，只搬会话。
+            val files = if (!request.includeFiles || !baseDir.isDirectory) {
                 emptyList()
             } else {
                 collectFiles(baseDir, request.files, excludes)
@@ -347,8 +349,8 @@ fun Route.bundleRoutes(
                 val counts = importSessionFiles(
                     files = sessionFiles,
                     folder = folder,
+                    assistantName = assistant.name,
                     workspaceId = parseUuid(workspace.id, "workspaceId"),
-                    relativePath = relativePath,
                     conversationRepo = conversationRepo,
                     mode = mode,
                 )
@@ -405,6 +407,20 @@ private suspend fun resolveScope(
         throw BadRequestException("path 必须形如 <助手>/<会话文件夹>")
     }
     return SyncScope(folderId = null, relativePath = relative)
+}
+
+/**
+ * 解析导出用的文件夹目录。
+ *
+ * 按会话文件夹（folderId）导出时允许目录还不存在，此时按空文件集继续，包只带会话。
+ * 按 path 导出时仍要求目录存在，避免拿着失效路径的旧调用方静默拿到空包。
+ */
+internal fun resolveExportBaseDir(rootDir: File, relativePath: String, folderScoped: Boolean): File {
+    val dir = resolveInside(rootDir, relativePath)
+    if (!dir.isDirectory && !folderScoped) {
+        throw NotFoundException("会话文件夹还没有文件：$relativePath")
+    }
+    return dir
 }
 
 /**

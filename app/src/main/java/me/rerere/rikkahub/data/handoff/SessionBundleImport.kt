@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.workspace.WorkspaceDirectoryNaming
 import java.io.File
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -41,14 +42,15 @@ fun sessionConversationId(sessionId: String): Uuid {
 /**
  * 把包内会话 JSON 还原成可入库的会话。
  *
- * 只重建用户与助手的文本消息；工作目录固定到会话文件夹本身，不带到某个会话子目录，
- * 因为同步单位就是 `<助手>/<会话文件夹>` 这一层。
+ * 只重建用户与助手的文本消息。工作目录取会话自己的目录
+ * `<助手>/<会话文件夹>/<会话名>`，与手机上新建会话的口径一致；目录仍由 Harness 懒建。
+ * 文件同步单位是 `<助手>/<会话文件夹>`，会话目录在它之下，仍属于同一个同步单位。
  */
 fun buildImportedConversation(
     document: SessionBundleDocument,
     folder: Folder,
+    assistantName: String,
     workspaceId: Uuid,
-    relativePath: String,
 ): Conversation? {
     val nodes = document.messages.mapNotNull { message ->
         val text = message.text.trim()
@@ -63,15 +65,24 @@ fun buildImportedConversation(
 
     val createdAt = parseBundleTime(document.createdAt) ?: Instant.now()
     val updatedAt = parseBundleTime(document.updatedAt) ?: createdAt
+    val conversationId = sessionConversationId(document.sessionId)
+    val title = document.title.ifBlank { "导入的会话" }
     return Conversation(
-        id = sessionConversationId(document.sessionId),
+        id = conversationId,
         assistantId = folder.assistantId,
-        title = document.title.ifBlank { "导入的会话" },
+        title = title,
         messageNodes = nodes,
         createAt = createdAt,
         updateAt = updatedAt,
-        // 会话文件夹本身，不是某个会话子目录
-        workspaceCwd = "/workspace/$relativePath",
+        // 会话自己的目录，不是会话文件夹；与 WorkspaceDirectoryService.resolveCwd 同一口径
+        workspaceCwd = WorkspaceDirectoryNaming.sessionCwd(
+            assistantName = assistantName,
+            assistantId = folder.assistantId.toString(),
+            folderName = folder.name,
+            folderId = folder.id.toString(),
+            sessionTitle = title,
+            sessionId = conversationId.toString(),
+        ),
         folderId = folder.id,
         config = ConversationConfig(workspaceId = workspaceId),
     )
@@ -81,8 +92,8 @@ fun buildImportedConversation(
 suspend fun importSessionFiles(
     files: List<File>,
     folder: Folder,
+    assistantName: String,
     workspaceId: Uuid,
-    relativePath: String,
     conversationRepo: ConversationRepository,
     mode: SessionImportMode,
 ): SessionImportCounts {
@@ -105,8 +116,8 @@ suspend fun importSessionFiles(
             val conversation = buildImportedConversation(
                 document = document,
                 folder = folder,
+                assistantName = assistantName,
                 workspaceId = workspaceId,
-                relativePath = relativePath,
             )
             if (conversation == null) {
                 skipped++
