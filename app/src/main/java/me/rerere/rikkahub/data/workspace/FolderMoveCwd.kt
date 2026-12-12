@@ -22,15 +22,34 @@ object FolderMoveCwd {
         assistantId: String,
         oldFolderName: String?,
         oldFolderId: String?,
+        oldFolderDirectoryVersion: Int = 0,
         newFolderName: String?,
         newFolderId: String?,
+        newFolderDirectoryVersion: Int = 0,
         sessionTitle: String,
         sessionId: String,
     ): String? {
         val stored = storedCwd?.trim().orEmpty()
         if (stored.isEmpty()) return null
         val generatedSegment = WorkspaceDirectoryNaming.sessionSegment(sessionTitle, sessionId)
-        val looksGenerated = stored.substringAfterLast('/') == generatedSegment
+        val legacySegment = WorkspaceDirectoryNaming.legacySessionSegment(sessionTitle, sessionId)
+        val looksGenerated = stored.substringAfterLast('/') in setOf(generatedSegment, legacySegment)
+        val oldFolderPath = WorkspaceDirectoryNaming.relativeCwd(
+            assistantName = assistantName,
+            assistantId = assistantId,
+            folderName = oldFolderName,
+            folderId = oldFolderId,
+            folderDirectoryVersion = oldFolderDirectoryVersion,
+        )
+        val newFolderPath = WorkspaceDirectoryNaming.relativeCwd(
+            assistantName = assistantName,
+            assistantId = assistantId,
+            folderName = newFolderName,
+            folderId = newFolderId,
+            folderDirectoryVersion = newFolderDirectoryVersion,
+        )
+        // 同一个文件夹（或两个老文件夹算出同一路径）不需要改 cwd。
+        if (oldFolderPath == newFolderPath) return null
         val expectedOld = WorkspaceDirectoryNaming.sessionCwd(
             assistantName = assistantName,
             assistantId = assistantId,
@@ -38,6 +57,7 @@ object FolderMoveCwd {
             folderId = oldFolderId,
             sessionTitle = sessionTitle,
             sessionId = sessionId,
+            folderDirectoryVersion = oldFolderDirectoryVersion,
         )
         if (stored != expectedOld && !looksGenerated) return null
         val next = WorkspaceDirectoryNaming.sessionCwd(
@@ -47,6 +67,7 @@ object FolderMoveCwd {
             folderId = newFolderId,
             sessionTitle = sessionTitle,
             sessionId = sessionId,
+            folderDirectoryVersion = newFolderDirectoryVersion,
         )
         return next.takeIf { it != stored }
     }

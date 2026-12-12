@@ -32,6 +32,7 @@ import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.effectiveParameters
 import me.rerere.ai.core.merge
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.BuiltInTools
@@ -510,7 +511,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         add(buildJsonObject {
                             put("name", tool.name)
                             put("description", tool.description)
-                            put("input_schema", json.encodeToJsonElement(tool.parameters()))
+                            put("input_schema", json.encodeToJsonElement(tool.effectiveParameters()))
                         })
                     }
                 }

@@ -82,6 +82,7 @@ fun buildImportedConversation(
             folderId = folder.id.toString(),
             sessionTitle = title,
             sessionId = conversationId.toString(),
+            folderDirectoryVersion = folder.directoryVersion,
         ),
         folderId = folder.id,
         config = ConversationConfig(workspaceId = workspaceId),

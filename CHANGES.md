@@ -1,5 +1,21 @@
 # 版本记录
 
+## v0.3.9.5
+
+- 修：用 MiniMax 的 Anthropic 兼容接口发消息固定返回 400 (2013)。原因是子代理工具 `list_agents` 没有参数定义，请求里出现 `"input_schema": null`；MiniMax 在请求带系统提示时会拒掉整包，而 FranHub 每条请求都带系统提示。
+- 改：无参数工具统一序列化成空对象 schema（`{"type":"object","properties":{}}`），覆盖 Claude、OpenAI Chat Completions、OpenAI Responses、Gemini、Interactions 五条链路；`list_agents` 自身也补上空 schema。
+- 说明：其它厂商对 null schema 宽容，这一版对所有厂商都发合法 schema，既有工具调用不受影响。
+- 说明：0.3.9.4 此前只在本地出包，未发布，本次一并发布，改动见下一条。
+- 其他：数据库版本未变（36），覆盖安装即可，数据保留。新增单测 `ToolParametersTest` 2 例。
+
+## v0.3.9.4
+
+- 新增：新文件夹的目录段改为「可读名 + 4 位 id」，与显示名分离；界面仍只显示文件夹名。
+- 兼容：升级前创建的文件夹 `directory_version` 默认 0，继续用旧的 6 位/无后缀目录名；不重命名旧目录，旧会话 `workspaceCwd` 不动。
+- 新增：新会话的目录段也改用 4 位 id；旧会话已落库的 cwd 保持原样。
+- 数据库：35 → 36，只给 `conversation_folder` 增加 `directory_version` 默认 0；旧文件夹自动走旧规则。
+- 说明：助手目录段本轮不迁移；旧助手仍用旧目录名，避免动到所有既有文件夹。
+
 ## v0.3.9.3
 
 - 修：会话换文件夹时工作目录不跟着走，表现为「归档在新文件夹、目录还在旧文件夹」。现在只要该会话还没用过工作区（目录不存在或里面没有任何文件），cwd 就换到新文件夹下；写过文件的保持原目录，只换归档，避免把文件留在旧文件夹。

@@ -27,4 +27,7 @@ data class FolderEntity(
     val sortIndex: Int = 0,
     @ColumnInfo("create_at")
     val createAt: Long,
+    /** 目录段命名版本；老数据默认 0，新文件夹写 1。 */
+    @ColumnInfo(name = "directory_version", defaultValue = "0")
+    val directoryVersion: Int = 0,
 )

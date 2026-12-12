@@ -30,6 +30,7 @@ import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.effectiveParameters
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -302,9 +303,7 @@ class ResponseAPI(
                                 put("description", tool.description)
                                 put(
                                     "parameters",
-                                    json.encodeToJsonElement(
-                                        tool.parameters()
-                                    )
+                                    json.encodeToJsonElement(tool.effectiveParameters())
                                 )
                                 // Response API 不传 strict 时默认按严格模式处理, 会把 schema 里的可选字段全部变成必填,
                                 // 模型只能给本应省略的字段硬填默认值 (0 / "" / []), 导致工具参数校验失败

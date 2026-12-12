@@ -74,7 +74,7 @@ class SessionBundleImportTest {
         // 会话目录在同步单位（会话文件夹）之下，文件同步仍按文件夹整组走
         assertTrue(cwd, cwd.startsWith("/workspace/$folderCwd/"))
         assertNotEquals("/workspace/$folderCwd", cwd)
-        assertTrue(cwd, cwd.endsWith(sessionConversationId("dsh-session-1").toString().take(6)))
+        assertTrue(cwd, cwd.endsWith(sessionConversationId("dsh-session-1").toString().take(4)))
         assertEquals(2, conversation.messageNodes.size)
         assertEquals(workspaceId, conversation.config?.workspaceId)
     }

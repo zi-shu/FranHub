@@ -26,6 +26,20 @@ class WorkspaceDirectoryNamingTest {
     }
 
     @Test
+    fun `new folder always gets four digit suffix`() {
+        assertEquals("notes-abcd", WorkspaceDirectoryNaming.folderSegment("notes", id, 1))
+        assertEquals("v2-abcd", WorkspaceDirectoryNaming.folderSegment("笔记 v2", id, 1))
+        assertEquals("folder-abcd", WorkspaceDirectoryNaming.folderSegment("笔记", id, 1))
+    }
+
+    @Test
+    fun `legacy folder keeps old segment`() {
+        assertEquals("notes", WorkspaceDirectoryNaming.folderSegment("notes", id, 0))
+        assertEquals("v2-abcdef", WorkspaceDirectoryNaming.folderSegment("笔记 v2", id, 0))
+        assertEquals("folder-abcdef", WorkspaceDirectoryNaming.folderSegment("笔记", id, 0))
+    }
+
+    @Test
     fun `illegal characters become underscores`() {
         assertEquals("a_b_c", WorkspaceDirectoryNaming.segment("a/b:c", "folder", id))
         assertEquals("a_b", WorkspaceDirectoryNaming.segment("a  b", "folder", id))
@@ -95,7 +109,7 @@ class WorkspaceDirectoryNamingTest {
             sessionTitle = "hello",
             sessionId = "112233445566",
         )
-        assertEquals("/workspace/assistant1/notes/hello", cwd)
+        assertEquals("/workspace/assistant1/notes/hello-1122", cwd)
     }
 
     @Test
@@ -108,7 +122,7 @@ class WorkspaceDirectoryNamingTest {
             sessionTitle = "hello",
             sessionId = "112233445566",
         )
-        assertEquals("/workspace/assistant1/hello", cwd)
+        assertEquals("/workspace/assistant1/hello-1122", cwd)
     }
 
     @Test
@@ -121,7 +135,7 @@ class WorkspaceDirectoryNamingTest {
             sessionTitle = "",
             sessionId = "112233445566",
         )
-        assertEquals("/workspace/assistant1/session-112233", cwd)
+        assertEquals("/workspace/assistant1/session-1122", cwd)
     }
 
     @Test
@@ -134,7 +148,7 @@ class WorkspaceDirectoryNamingTest {
             sessionTitle = "验证集标注方案",
             sessionId = "112233445566",
         )
-        assertEquals("/workspace/assistant1/session-112233", cwd)
+        assertEquals("/workspace/assistant1/session-1122", cwd)
     }
 
     @Test

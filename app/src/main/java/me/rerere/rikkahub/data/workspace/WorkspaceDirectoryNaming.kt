@@ -9,9 +9,11 @@ package me.rerere.rikkahub.data.workspace
  * 规则：
  * 1. 只保留 `A-Za-z0-9._-`，其余字符换成 `_`。
  * 2. 连续 `_` 压成一个，去首尾的 `_`、`.`、`-`。
- * 3. 原名含非 ASCII 字符时，追加 `-<稳定 id 前 6 位>`，避免丢掉中文名之后互相撞车。
- * 4. 结果为空时回退成 `<前缀>-<稳定 id 前 6 位>`。
+ * 3. 早期版本的文件夹：原名含非 ASCII 字符时，追加 `-<稳定 id 前 6 位>`。
+ * 4. 本次升级后新建的文件夹与所有新会话：一律追加 `-<稳定 id 前 4 位>`。
  * 5. 截断到 [MAX_SEGMENT_LENGTH]。
+ *
+ * 旧文件夹的目录段保持旧规则，不随升级改名；新文件夹由 [Folder.directoryVersion] 选择新规则。
  */
 object WorkspaceDirectoryNaming {
     const val MAX_SEGMENT_LENGTH = 64
@@ -44,13 +46,39 @@ object WorkspaceDirectoryNaming {
         return if (hasNonAscii) "$body$suffix" else body
     }
 
+    /** 新目录段的统一规则：无论名字是否 ASCII，都追加 4 位 id。 */
+    private fun segmentFour(raw: String, fallbackPrefix: String, stableId: String): String {
+        val suffix = "-" + stableId.take(4).lowercase()
+        val body = raw
+            .replace(ILLEGAL, "_")
+            .replace(REPEATED_UNDERSCORE, "_")
+            .trim(*TRIM_CHARS)
+            .take(MAX_SEGMENT_LENGTH - suffix.length)
+            .trim(*TRIM_CHARS)
+        if (body.isEmpty()) return "$fallbackPrefix$suffix"
+        return "$body$suffix"
+    }
+
     fun assistantSegment(assistantName: String, assistantId: String): String =
         segment(assistantName, "assistant", assistantId)
 
-    fun folderSegment(folderName: String, folderId: String): String =
-        segment(folderName, "folder", folderId)
+    /**
+     * 文件夹目录段。
+     *
+     * @param directoryVersion 0 = 早期文件夹，保留旧命名；1 = 升级后新建，用 4 位后缀。
+     */
+    fun folderSegment(folderName: String, folderId: String, directoryVersion: Int = 0): String =
+        if (directoryVersion >= 1) {
+            segmentFour(folderName, "folder", folderId)
+        } else {
+            segment(folderName, "folder", folderId)
+        }
 
     fun sessionSegment(sessionTitle: String, sessionId: String): String =
+        segmentFour(sessionTitle, "session", sessionId)
+
+    /** 早期版本的会话目录段：6 位且只给非 ASCII 名加后缀。只用于兼容识别旧 cwd。 */
+    fun legacySessionSegment(sessionTitle: String, sessionId: String): String =
         segment(sessionTitle, "session", sessionId)
 
     /**
@@ -63,10 +91,11 @@ object WorkspaceDirectoryNaming {
         assistantId: String,
         folderName: String?,
         folderId: String?,
+        folderDirectoryVersion: Int = 0,
     ): String {
         val assistant = assistantSegment(assistantName, assistantId)
         if (folderName == null || folderId == null) return assistant
-        return "$assistant/${folderSegment(folderName, folderId)}"
+        return "$assistant/${folderSegment(folderName, folderId, folderDirectoryVersion)}"
     }
 
     /**
@@ -83,10 +112,17 @@ object WorkspaceDirectoryNaming {
         assistantId: String,
         folderName: String?,
         folderId: String?,
+        folderDirectoryVersion: Int = 0,
     ): String {
         val stored = storedCwd?.trim().orEmpty()
         if (stored.isNotEmpty()) return stored
-        return "$WORKSPACE_ROOT/${relativeCwd(assistantName, assistantId, folderName, folderId)}"
+        return "$WORKSPACE_ROOT/${relativeCwd(
+            assistantName,
+            assistantId,
+            folderName,
+            folderId,
+            folderDirectoryVersion,
+        )}"
     }
 
     /**
@@ -101,7 +137,14 @@ object WorkspaceDirectoryNaming {
         folderId: String?,
         sessionTitle: String,
         sessionId: String,
-    ): String = "$WORKSPACE_ROOT/${relativeCwd(assistantName, assistantId, folderName, folderId)}/" +
+        folderDirectoryVersion: Int = 0,
+    ): String = "$WORKSPACE_ROOT/${relativeCwd(
+        assistantName,
+        assistantId,
+        folderName,
+        folderId,
+        folderDirectoryVersion,
+    )}/" +
         sessionSegment(sessionTitle, sessionId)
 
     /** 由 rootfs 路径取其中的相对片段，用于在宿主侧定位目录。 */

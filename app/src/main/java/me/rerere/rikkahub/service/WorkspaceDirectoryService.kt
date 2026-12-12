@@ -46,6 +46,7 @@ class WorkspaceDirectoryService(
             folderId = folder?.id?.toString(),
             sessionTitle = conversation.title,
             sessionId = conversation.id.toString(),
+            folderDirectoryVersion = folder?.directoryVersion ?: 0,
         )
     }
 
@@ -86,8 +87,10 @@ class WorkspaceDirectoryService(
             assistantId = assistant.id.toString(),
             oldFolderName = oldFolder?.name,
             oldFolderId = oldFolder?.id?.toString(),
+            oldFolderDirectoryVersion = oldFolder?.directoryVersion ?: 0,
             newFolderName = newFolder?.name,
             newFolderId = newFolder?.id?.toString(),
+            newFolderDirectoryVersion = newFolder?.directoryVersion ?: 0,
             sessionTitle = conversation.title,
             sessionId = conversation.id.toString(),
         ) ?: return null

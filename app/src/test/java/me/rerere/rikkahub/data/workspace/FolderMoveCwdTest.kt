@@ -41,13 +41,13 @@ class FolderMoveCwdTest {
 
     @Test
     fun `默认目录跟着文件夹换到新文件夹`() {
-        assertEquals("/workspace/assistant-222222/DSH-e940ca/721-bffe28", decide(oldCwd))
+        assertEquals("/workspace/assistant-222222/DSH-e940ca/721-bffe", decide(oldCwd))
     }
 
     @Test
     fun `移出到未归类时落到助手目录下`() {
         assertEquals(
-            "/workspace/assistant-222222/721-bffe28",
+            "/workspace/assistant-222222/721-bffe",
             decide(oldCwd, newName = null, newId = null),
         )
     }
@@ -62,7 +62,7 @@ class FolderMoveCwdTest {
     fun `旧版本留下的漂移目录仍然纠正到新文件夹`() {
         // 旧版本换文件夹不改 cwd：归档在 DSH维护，目录还停在 LPR 下
         val drifted = "/workspace/assistant-222222/LPR/721-bffe28"
-        assertEquals("/workspace/assistant-222222/DSH-e940ca/721-bffe28", decide(drifted))
+        assertEquals("/workspace/assistant-222222/DSH-e940ca/721-bffe", decide(drifted))
     }
 
     @Test
@@ -85,8 +85,8 @@ class FolderMoveCwdTest {
 
     @Test
     fun `两个纯 ASCII 同名文件夹算出来同一条路径，不动`() {
-        // 目录段只在名字含非 ASCII 时才带 id 后缀；两个都叫 LPR 的文件夹会撞在同一处，
-        // 这时新旧路径相同，判定为「不用改」。四字符后缀的迁移还没做，见 CHANGES。
+        // 老文件夹目录段只在名字含非 ASCII 时才带 id 后缀；两个都叫 LPR 的老文件夹
+        // 会撞在同一处，这时新旧路径相同，判定为「不用改」。
         val otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
         assertNull(decide(oldCwd, lprName, lprId, lprName, otherId))
     }

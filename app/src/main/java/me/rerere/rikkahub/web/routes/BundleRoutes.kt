@@ -134,6 +134,7 @@ fun Route.bundleRoutes(
                         assistantId = assistant.id.toString(),
                         folderName = folder.name,
                         folderId = folder.id.toString(),
+                        folderDirectoryVersion = folder.directoryVersion,
                     )
                     folders += FolderSyncDto(
                         id = folder.id.toString(),
@@ -297,6 +298,7 @@ fun Route.bundleRoutes(
                 assistantId = assistant.id.toString(),
                 folderName = folder.name,
                 folderId = folder.id.toString(),
+                folderDirectoryVersion = folder.directoryVersion,
             )
             val mode = when (call.request.queryParameters["mode"]?.trim()?.lowercase()) {
                 null, "", "skip" -> SessionImportMode.SKIP
@@ -395,6 +397,7 @@ private suspend fun resolveScope(
                 assistantId = assistant.id.toString(),
                 folderName = folder.name,
                 folderId = folder.id.toString(),
+                folderDirectoryVersion = folder.directoryVersion,
             ),
         )
     }

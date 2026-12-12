@@ -27,6 +27,7 @@ class FolderRepository(
             assistantId = assistantId,
             name = name,
             createAt = Instant.now(),
+            directoryVersion = Folder.CURRENT_DIRECTORY_VERSION,
         )
         folderDAO.insert(folder.toEntity())
         return folder
@@ -51,6 +52,7 @@ private fun FolderEntity.toFolder(): Folder = Folder(
     name = name,
     sortIndex = sortIndex,
     createAt = Instant.ofEpochMilli(createAt),
+    directoryVersion = directoryVersion,
 )
 
 private fun Folder.toEntity(): FolderEntity = FolderEntity(
@@ -59,4 +61,5 @@ private fun Folder.toEntity(): FolderEntity = FolderEntity(
     name = name,
     sortIndex = sortIndex,
     createAt = createAt.toEpochMilli(),
+    directoryVersion = directoryVersion,
 )

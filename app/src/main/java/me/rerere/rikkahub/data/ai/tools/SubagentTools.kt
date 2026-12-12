@@ -218,7 +218,7 @@ fun createSubagentTools(
     val list = Tool(
         name = LIST_AGENTS_TOOL_NAME,
         description = "List subagents dispatched in this conversation: taskId, description, status, toolCalls, durationMs.",
-        parameters = { null },
+        parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
         execute = {
             val tasks = manager.tasksOf(conversationId)
             val array = tasks.joinToString(prefix = "[", postfix = "]") { it.toJson() }
