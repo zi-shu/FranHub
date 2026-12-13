@@ -150,23 +150,29 @@ class WorkspaceDetailVM(
         refresh()
     }
 
-    fun open(entry: WorkspaceFileEntry) {
-        if (!entry.isDirectory) return
-        _state.update { it.copy(path = entry.path, entries = emptyList(), error = null) }
-        refresh()
-    }
-
-    fun goUp() {
-        val path = state.value.path
-        if (path.isBlank()) return
+    /** 跳到指定目录; 面包屑和进入子目录都走这里。 */
+    fun navigateTo(path: String) {
+        val target = path.trim('/')
+        if (target == state.value.path) return
         _state.update {
             it.copy(
-                path = path.substringBeforeLast('/', missingDelimiterValue = ""),
+                path = target,
                 entries = emptyList(),
                 error = null,
             )
         }
         refresh()
+    }
+
+    fun open(entry: WorkspaceFileEntry) {
+        if (!entry.isDirectory) return
+        navigateTo(entry.path)
+    }
+
+    fun goUp() {
+        val path = state.value.path
+        if (path.isBlank()) return
+        navigateTo(path.substringBeforeLast('/', missingDelimiterValue = ""))
     }
 
     private var refreshJob: Job? = null
@@ -260,6 +266,226 @@ class WorkspaceDetailVM(
                 deleteFailureEntry = null,
                 deleteFailureCanUseRoot = false,
             )
+        }
+    }
+
+    fun createDirectory(name: String) {
+        val entryName = name.trim()
+        validateEntryName(entryName)?.let { message ->
+            _state.update { it.copy(error = message) }
+            return
+        }
+        val area = state.value.area
+        val parent = state.value.path
+        val target = if (parent.isEmpty()) entryName else "$parent/$entryName"
+        viewModelScope.launch {
+            runCatching { repository.createDirectory(id, area, target) }
+                .onSuccess { refresh() }
+                .onFailure { error ->
+                    _state.update { it.copy(error = error.message ?: "新建文件夹失败") }
+                }
+        }
+    }
+
+    fun renameEntry(entry: WorkspaceFileEntry, name: String) {
+        val entryName = name.trim()
+        validateEntryName(entryName)?.let { message ->
+            _state.update { it.copy(error = message) }
+            return
+        }
+        val parent = entry.path.substringBeforeLast('/', "")
+        val target = if (parent.isEmpty()) entryName else "$parent/$entryName"
+        if (target == entry.path) return
+        val area = state.value.area
+        viewModelScope.launch {
+            runCatching { repository.renameFile(id, area, entry.path, target) }
+                .onSuccess { refresh() }
+                .onFailure { error ->
+                    _state.update { it.copy(error = error.message ?: "重命名失败") }
+                }
+        }
+    }
+
+    fun copyToClipboard(entries: List<WorkspaceFileEntry>) = putOnClipboard(entries, isMove = false)
+
+    fun cutToClipboard(entries: List<WorkspaceFileEntry>) = putOnClipboard(entries, isMove = true)
+
+    private fun putOnClipboard(entries: List<WorkspaceFileEntry>, isMove: Boolean) {
+        if (entries.isEmpty()) return
+        _state.update {
+            it.copy(
+                clipboard = WorkspaceClipboard(
+                    workspaceId = id,
+                    area = it.area,
+                    paths = entries.map { entry -> entry.path },
+                    isMove = isMove,
+                ),
+            )
+        }
+    }
+
+    fun clearClipboard() {
+        _state.update { it.copy(clipboard = null) }
+    }
+
+    /** 把剪贴板里的项目复制或移动到当前目录; 重名时自动改成「名称 (1)」。 */
+    fun pasteClipboard() {
+        val snapshot = state.value
+        val clipboard = snapshot.clipboard ?: return
+        if (snapshot.pasting) return
+        if (clipboard.workspaceId != id || clipboard.area != snapshot.area) {
+            _state.update { it.copy(error = "剪贴板与当前目录不在同一个存储区") }
+            return
+        }
+        val destination = snapshot.path
+        val area = snapshot.area
+        _state.update {
+            it.copy(pasting = true, pasteCompleted = 0, pasteTotal = clipboard.paths.size)
+        }
+        viewModelScope.launch {
+            var moved = 0
+            var copied = 0
+            var renamed = 0
+            var skipped = 0
+            val failures = mutableListOf<String>()
+            val remaining = mutableListOf<String>()
+            clipboard.paths.forEachIndexed { index, source ->
+                ensureActive()
+                val name = source.substringAfterLast('/')
+                try {
+                    if (clipboard.isMove && source.substringBeforeLast('/', "") == destination) {
+                        skipped++
+                    } else {
+                        var target = if (destination.isEmpty()) name else "$destination/$name"
+                        val conflict = repository.exists(id, area, target)
+                        if (conflict) {
+                            target = uniqueTarget(destination, name, area)
+                        }
+                        if (clipboard.isMove) {
+                            repository.renameFile(id, area, source, target)
+                            moved++
+                        } else {
+                            repository.copyFile(id, area, source, target)
+                            copied++
+                        }
+                        if (conflict) renamed++
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    failures += "$name：${error.message ?: "失败"}"
+                    remaining += source
+                } finally {
+                    _state.update { it.copy(pasteCompleted = index + 1) }
+                }
+            }
+            refresh()
+            _state.update {
+                it.copy(
+                    pasting = false,
+                    operationResult = buildOperationResult(
+                        copied = copied,
+                        moved = moved,
+                        renamed = renamed,
+                        skipped = skipped,
+                        failures = failures,
+                    ),
+                    // 剪切成功的项已不在原处, 只留失败项供重试; 复制保留整份以便重复粘贴
+                    clipboard = when {
+                        !clipboard.isMove -> clipboard
+                        remaining.isEmpty() -> null
+                        else -> clipboard.copy(paths = remaining)
+                    },
+                )
+            }
+        }
+    }
+
+    fun deleteEntries(entries: List<WorkspaceFileEntry>) {
+        if (entries.isEmpty()) return
+        val area = state.value.area
+        viewModelScope.launch {
+            var deleted = 0
+            val failures = mutableListOf<String>()
+            entries.forEach { entry ->
+                ensureActive()
+                val result = runCatching {
+                    repository.deleteFile(id, area, entry.path, recursive = entry.isDirectory)
+                }
+                val outcome = result.getOrNull()
+                when {
+                    outcome == null -> failures += entry.name + "：" + (result.exceptionOrNull()?.message ?: "删除失败")
+                    outcome.deleted -> deleted++
+                    else -> failures += entry.name + "：" + (outcome.detail ?: "删除失败")
+                }
+            }
+            refresh()
+            _state.update {
+                it.copy(
+                    operationResult = buildString {
+                        append("已删除 $deleted 项")
+                        if (failures.isNotEmpty()) {
+                            append("\n\n失败 ${failures.size} 项：\n")
+                            failures.forEach { line -> append(line).append('\n') }
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    fun dismissOperationResult() {
+        _state.update { it.copy(operationResult = null) }
+    }
+
+    private fun validateEntryName(name: String): String? = when {
+        name.isEmpty() -> "名称不能为空"
+        name.contains('/') || name.contains('\\') -> "名称不能包含 /"
+        name == "." || name == ".." -> "名称无效"
+        else -> null
+    }
+
+    private suspend fun uniqueTarget(
+        destination: String,
+        name: String,
+        area: WorkspaceStorageArea,
+    ): String {
+        val stem = name.substringBeforeLast('.', name)
+        val extension = name.substringAfterLast('.', "")
+            .let { if (it.isNotEmpty() && stem != name) ".$it" else "" }
+        for (index in 1..999) {
+            val candidateName = "$stem ($index)$extension"
+            val candidate = if (destination.isEmpty()) candidateName else "$destination/$candidateName"
+            if (!repository.exists(id, area, candidate)) return candidate
+        }
+        val fallbackName = "$stem-${System.currentTimeMillis()}$extension"
+        return if (destination.isEmpty()) fallbackName else "$destination/$fallbackName"
+    }
+
+    private fun buildOperationResult(
+        copied: Int,
+        moved: Int,
+        renamed: Int,
+        skipped: Int,
+        failures: List<String>,
+    ): String = buildString {
+        if (moved > 0) append("已移动 $moved 项")
+        if (copied > 0) {
+            if (isNotEmpty()) append("，")
+            append("已复制 $copied 项")
+        }
+        if (renamed > 0) {
+            if (isNotEmpty()) append("，")
+            append("重名改新名称 $renamed 项")
+        }
+        if (skipped > 0) {
+            if (isNotEmpty()) append("，")
+            append("已在当前目录跳过 $skipped 项")
+        }
+        if (isEmpty()) append("没有执行任何操作")
+        if (failures.isNotEmpty()) {
+            append("\n\n失败 ${failures.size} 项：\n")
+            failures.forEach { line -> append(line).append('\n') }
         }
     }
 
@@ -473,6 +699,24 @@ data class WorkspaceDetailState(
     val deleteFailureEntry: WorkspaceFileEntry? = null,
     /** 失败弹窗是否显示「用 root 删除」按钮。 */
     val deleteFailureCanUseRoot: Boolean = false,
+    /** 应用内文件剪贴板; 为空表示没有待粘贴的项目。 */
+    val clipboard: WorkspaceClipboard? = null,
+    val pasting: Boolean = false,
+    val pasteCompleted: Int = 0,
+    val pasteTotal: Int = 0,
+    /** 批量操作的结果, 非空时弹结果对话框。 */
+    val operationResult: String? = null,
+)
+
+/**
+ * 应用内文件剪贴板: 只记录路径和移动/复制意图, 不碰系统剪贴板。
+ * 剪切后切换到目标目录再粘贴, 即完成批量移动。
+ */
+data class WorkspaceClipboard(
+    val workspaceId: String,
+    val area: WorkspaceStorageArea,
+    val paths: List<String>,
+    val isMove: Boolean,
 )
 
 data class WorkspaceTerminalState(

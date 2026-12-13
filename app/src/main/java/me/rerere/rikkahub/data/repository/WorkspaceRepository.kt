@@ -399,6 +399,34 @@ class WorkspaceRepository(
         backendOf(workspace).deleteFile(area, path, recursive, forceRoot)
     }
 
+    suspend fun exists(
+        id: String,
+        area: WorkspaceStorageArea,
+        path: String,
+    ): Boolean = readFromBackend(id) { it.exists(area, path) }
+
+    suspend fun createDirectory(
+        id: String,
+        area: WorkspaceStorageArea,
+        path: String,
+    ): WorkspaceFileEntry = withBackend(id) { it.createDirectory(area, path) }
+
+    /** 重命名; 移动与改名是同一个操作, 只是目标目录不同。 */
+    suspend fun renameFile(
+        id: String,
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+    ): WorkspaceFileEntry = withBackend(id) { it.renameFile(area, source, target) }
+
+    suspend fun copyFile(
+        id: String,
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry = withBackend(id) { it.copyFile(area, source, target, overwrite) }
+
     suspend fun executeCommand(
         id: String,
         command: String,

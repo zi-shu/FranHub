@@ -159,6 +159,78 @@ class SshWorkspaceBackend(
         }
     }
 
+    override fun exists(area: WorkspaceStorageArea, path: String): Boolean =
+        withSftp(area, retry = true) { sftp -> sftp.statOrNull(resolve(area, path)) != null }
+
+    override fun createDirectory(area: WorkspaceStorageArea, path: String): WorkspaceFileEntry {
+        val dir = resolve(area, path)
+        return withSftp(area, retry = false) { sftp ->
+            require(sftp.statOrNull(dir) == null) { "Path already exists: $path" }
+            try {
+                sftp.mkdir(dir)
+            } catch (e: SftpException) {
+                throw e.wrap(path)
+            }
+            sftp.requireStat(dir, path).toEntry(relativePath(area, dir), dir.fileName(), isDirectory = true)
+        }
+    }
+
+    override fun renameFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+    ): WorkspaceFileEntry {
+        val sourcePath = resolve(area, source)
+        val targetPath = resolve(area, target)
+        require(sourcePath != areaRoot(area)) { "Refusing to rename workspace root" }
+        return withSftp(area, retry = false) { sftp ->
+            val attrs = sftp.requireStat(sourcePath, source)
+            require(sftp.statOrNull(targetPath) == null) { "Target already exists: $target" }
+            sftp.mkdirs(targetPath.parentPath())
+            try {
+                sftp.rename(sourcePath, targetPath)
+            } catch (e: SftpException) {
+                throw e.wrap(target)
+            }
+            sftp.requireStat(targetPath, target).toEntry(
+                relativePath(area, targetPath),
+                targetPath.fileName(),
+                attrs.isDir,
+            )
+        }
+    }
+
+    override fun copyFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean,
+    ): WorkspaceFileEntry {
+        val sourcePath = resolve(area, source)
+        val targetPath = resolve(area, target)
+        require(sourcePath != areaRoot(area)) { "Refusing to copy workspace root" }
+        require(targetPath != sourcePath && !targetPath.startsWith("$sourcePath/")) {
+            "Cannot copy a directory into itself"
+        }
+        return withSftp(area, retry = false) { sftp ->
+            val attrs = sftp.requireLstat(sourcePath, source)
+            require(!attrs.isLink) {
+                "Copying symbolic links is not supported in this workspace: $source"
+            }
+            sftp.statOrNull(targetPath)?.let { existing ->
+                require(overwrite) { "Target already exists: $target" }
+                if (existing.isDir) sftp.deleteRecursively(targetPath) else sftp.rm(targetPath.sftpQuote())
+            }
+            sftp.mkdirs(targetPath.parentPath())
+            sftp.copyRecursively(sourcePath, targetPath)
+            sftp.requireStat(targetPath, target).toEntry(
+                relativePath(area, targetPath),
+                targetPath.fileName(),
+                attrs.isDir,
+            )
+        }
+    }
+
     override fun absoluteFileSize(path: String): Long {
         val file = normalizeAbsolute(path)
         return pool.use(id, config, retry = true) { connection ->
@@ -326,9 +398,45 @@ class SshWorkspaceBackend(
                 } else {
                     rm(child.sftpQuote())
                 }
-            }
+        }
         rmdir(dir.sftpQuote())
     }
+
+    /**
+     * 经 SFTP 递归复制。
+     *
+     * 不用服务器端的 cp: 远端不一定装了它, 也未必是 POSIX 系统。
+     * 单个文件先落到本机临时文件再上传, 大文件不会整份读进内存。
+     */
+    private fun ChannelSftp.copyRecursively(source: String, target: String) {
+        val attrs = requireLstat(source, source)
+        require(!attrs.isLink) {
+            "Copying symbolic links is not supported in this workspace: $source"
+        }
+        if (attrs.isDir) {
+            mkdir(target)
+            ls(source.sftpQuote())
+                .filter { it.filename != "." && it.filename != ".." }
+                .forEach { entry ->
+                    copyRecursively(source.child(entry.filename), target.child(entry.filename))
+                }
+            return
+        }
+        val temp = File.createTempFile("franhub-copy-", null)
+        try {
+            temp.outputStream().use { out -> get(source.sftpQuote(), out) }
+            temp.inputStream().use { input -> put(input, target.sftpQuote(), ChannelSftp.OVERWRITE) }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun ChannelSftp.requireLstat(path: String, displayPath: String): SftpATTRS =
+        try {
+            lstat(path.sftpQuote())
+        } catch (e: SftpException) {
+            throw e.wrap(displayPath)
+        }
 
     private fun SftpATTRS.toEntry(path: String, name: String, isDirectory: Boolean = isDir) = WorkspaceFileEntry(
         path = path,

@@ -311,8 +311,32 @@ class WorkspaceManager(
         return stack.joinToString("/")
     }
 
-    fun moveFile(root: String, source: String, target: String, overwrite: Boolean = false): WorkspaceFileEntry =
-        fileSystem.move(filesDir(root), source, target, overwrite)
+    fun exists(
+        root: String,
+        path: String,
+        area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
+    ): Boolean = fileSystem.exists(areaDir(root, area), path)
+
+    fun createDirectory(
+        root: String,
+        path: String,
+        area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
+    ): WorkspaceFileEntry = fileSystem.createDirectory(areaDir(root, area), path)
+
+    fun renameFile(
+        root: String,
+        source: String,
+        target: String,
+        area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
+    ): WorkspaceFileEntry = fileSystem.move(areaDir(root, area), source, target, overwrite = false)
+
+    fun copyFile(
+        root: String,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+        area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
+    ): WorkspaceFileEntry = fileSystem.copy(areaDir(root, area), source, target, overwrite)
 
     fun glob(root: String, pattern: String, path: String = ""): List<WorkspaceFileEntry> =
         fileSystem.glob(filesDir(root), pattern, path)

@@ -47,6 +47,27 @@ interface WorkspaceBackend {
         forceRoot: Boolean = false,
     ): WorkspaceDeleteResult
 
+    /** 路径是否存在。不支持的后端抛 [UnsupportedOperationException]。 */
+    fun exists(area: WorkspaceStorageArea, path: String): Boolean =
+        throw UnsupportedOperationException("This workspace cannot check paths")
+
+    /** 新建一级目录, 已存在时报错。 */
+    fun createDirectory(area: WorkspaceStorageArea, path: String): WorkspaceFileEntry =
+        throw UnsupportedOperationException("This workspace cannot create directories")
+
+    /** 重命名文件或目录, 目标已存在时报错。 */
+    fun renameFile(area: WorkspaceStorageArea, source: String, target: String): WorkspaceFileEntry =
+        throw UnsupportedOperationException("This workspace cannot rename files")
+
+    /** 复制文件或目录; [overwrite] 为 true 时替换已有目标。 */
+    fun copyFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry =
+        throw UnsupportedOperationException("This workspace cannot copy files")
+
     fun absoluteFileSize(path: String): Long
 
     fun exportAbsoluteFile(path: String, outputStream: OutputStream)

@@ -57,6 +57,25 @@ class LocalWorkspaceBackend(
         return manager.deleteFile(root, path, recursive, area)
     }
 
+    override fun exists(area: WorkspaceStorageArea, path: String): Boolean =
+        manager.exists(root, path, area)
+
+    override fun createDirectory(area: WorkspaceStorageArea, path: String): WorkspaceFileEntry =
+        manager.createDirectory(root, path, area)
+
+    override fun renameFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+    ): WorkspaceFileEntry = manager.renameFile(root, source, target, area)
+
+    override fun copyFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean,
+    ): WorkspaceFileEntry = manager.copyFile(root, source, target, overwrite, area)
+
     override fun absoluteFileSize(path: String): Long {
         manager.ensureWorkspace(root)
         return manager.rootfsFileSize(root, path, extraMounts)

@@ -96,13 +96,16 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.FingerPrint
+import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Route01
+import me.rerere.hugeicons.stroke.Scissor01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Share08
+import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.Tag01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
@@ -142,6 +145,9 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import java.io.File
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -171,6 +177,10 @@ fun WorkspaceDetailPage(id: String) {
     val settingsError by vm.settingsError.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState { WorkspaceDetailTab.entries.size }
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
+    var newFolderRequested by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
+    var deleteManyTarget by remember { mutableStateOf<List<WorkspaceFileEntry>?>(null) }
+    var rootDeleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
     var previewImageUri by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -220,6 +230,12 @@ fun WorkspaceDetailPage(id: String) {
                 navigationIcon = { BackButton() },
                 actions = {
                     if (onFilesTab) {
+                        IconButton(onClick = { newFolderRequested = true }) {
+                            Icon(
+                                HugeIcons.FolderAdd,
+                                contentDescription = stringResource(R.string.workspace_detail_new_folder),
+                            )
+                        }
                         IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
                             Icon(
                                 HugeIcons.FileImport,
@@ -275,8 +291,15 @@ fun WorkspaceDetailPage(id: String) {
                     WorkspaceDetailTab.FILES -> WorkspaceFilesPage(
                         state = state,
                         isActive = onFilesTab,
+                        clipboard = state.clipboard,
+                        pasting = state.pasting,
+                        pasteCompleted = state.pasteCompleted,
+                        pasteTotal = state.pasteTotal,
+                        canRootDelete = state.workspace?.capabilities()?.rootfs == true &&
+                            state.workspace?.shellStatus == WorkspaceShellStatus.READY.name,
                         onSelectArea = vm::selectArea,
                         onGoUp = vm::goUp,
+                        onNavigate = vm::navigateTo,
                         onResolveImage = { entry, area -> vm.resolveImageFile(entry, area) },
                         onOpen = { entry ->
                             when {
@@ -319,6 +342,13 @@ fun WorkspaceDetailPage(id: String) {
                             }
                         },
                         onDelete = { deleteTarget = it },
+                        onDeleteMany = { deleteManyTarget = it },
+                        onRootDelete = { rootDeleteTarget = it },
+                        onRename = { renameTarget = it },
+                        onCopy = vm::copyToClipboard,
+                        onCut = vm::cutToClipboard,
+                        onPaste = vm::pasteClipboard,
+                        onClearClipboard = vm::clearClipboard,
                         onBatchExport = { entries ->
                             if (vm.prepareBatchExport(entries)) directoryExportLauncher.launch(null)
                         },
@@ -467,6 +497,58 @@ fun WorkspaceDetailPage(id: String) {
                 null
             },
         )
+    }
+
+    if (newFolderRequested) {
+        WorkspaceEntryNameDialog(
+            title = stringResource(R.string.workspace_detail_new_folder),
+            label = stringResource(R.string.workspace_detail_new_folder_name),
+            initialName = "",
+            onDismiss = { newFolderRequested = false },
+            onConfirm = { name ->
+                vm.createDirectory(name)
+                newFolderRequested = false
+            },
+        )
+    }
+
+    renameTarget?.let { entry ->
+        WorkspaceEntryNameDialog(
+            title = stringResource(R.string.workspace_detail_rename),
+            label = stringResource(R.string.workspace_detail_rename_name),
+            initialName = entry.name,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                vm.renameEntry(entry, name)
+                renameTarget = null
+            },
+        )
+    }
+
+    deleteManyTarget?.let { entries ->
+        WorkspaceDeleteManyDialog(
+            count = entries.size,
+            onDismiss = { deleteManyTarget = null },
+            onConfirm = {
+                vm.deleteEntries(entries)
+                deleteManyTarget = null
+            },
+        )
+    }
+
+    rootDeleteTarget?.let { entry ->
+        WorkspaceRootDeleteDialog(
+            path = entry.path,
+            onDismiss = { rootDeleteTarget = null },
+            onConfirm = {
+                vm.delete(entry, forceRoot = true)
+                rootDeleteTarget = null
+            },
+        )
+    }
+
+    state.operationResult?.let { message ->
+        WorkspaceResultDialog(message = message, onDismiss = vm::dismissOperationResult)
     }
 }
 
@@ -937,20 +1019,35 @@ internal fun InstallRootfsDialog(
 private fun WorkspaceFilesPage(
     state: WorkspaceDetailState,
     isActive: Boolean,
+    clipboard: WorkspaceClipboard?,
+    pasting: Boolean,
+    pasteCompleted: Int,
+    pasteTotal: Int,
+    canRootDelete: Boolean,
     onSelectArea: (WorkspaceStorageArea) -> Unit,
     onGoUp: () -> Unit,
+    onNavigate: (String) -> Unit,
     onResolveImage: suspend (WorkspaceFileEntry, WorkspaceStorageArea) -> File?,
     onOpen: (WorkspaceFileEntry) -> Unit,
     onDelete: (WorkspaceFileEntry) -> Unit,
+    onDeleteMany: (List<WorkspaceFileEntry>) -> Unit,
+    onRootDelete: (WorkspaceFileEntry) -> Unit,
+    onRename: (WorkspaceFileEntry) -> Unit,
+    onCopy: (List<WorkspaceFileEntry>) -> Unit,
+    onCut: (List<WorkspaceFileEntry>) -> Unit,
+    onPaste: () -> Unit,
+    onClearClipboard: () -> Unit,
     onExport: (WorkspaceFileEntry) -> Unit,
     onBatchExport: (List<WorkspaceFileEntry>) -> Unit,
     onShare: (WorkspaceFileEntry) -> Unit,
 ) {
     var selecting by remember(state.area, state.path) { mutableStateOf(false) }
     var selectedPaths by remember(state.area, state.path) { mutableStateOf(emptySet<String>()) }
-    val files = state.entries.filterNot { it.isDirectory }
-    val selectedFiles = files.filter { it.path in selectedPaths }
-    val allSelected = files.isNotEmpty() && selectedFiles.size == files.size
+    val entries = state.entries
+    val selectedEntries = entries.filter { it.path in selectedPaths }
+    // 批量导出只认文件; 剪切、复制、删除对目录同样有效
+    val selectedFiles = selectedEntries.filterNot { it.isDirectory }
+    val allSelected = entries.isNotEmpty() && selectedEntries.size == entries.size
     fun toggleSelection(entry: WorkspaceFileEntry) {
         selectedPaths = if (entry.path in selectedPaths) selectedPaths - entry.path else selectedPaths + entry.path
     }
@@ -987,15 +1084,40 @@ private fun WorkspaceFilesPage(
                         path = state.path,
                         canGoUp = state.path.isNotBlank(),
                         onGoUp = onGoUp,
+                        onNavigate = onNavigate,
                     )
+                    clipboard?.takeIf { it.area == state.area }?.let { active ->
+                        WorkspaceClipboardBar(
+                            clipboard = active,
+                            pasting = pasting,
+                            onPaste = onPaste,
+                            onClear = onClearClipboard,
+                        )
+                    }
                     // 刷新时保留现有列表, 只在顶部提示正在加载
                     if (showLoading && state.entries.isNotEmpty()) {
                         LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     if (state.exporting) {
-                        ExportProgressCard(
+                        WorkspaceOperationProgressCard(
+                            text = stringResource(
+                                R.string.workspace_detail_exporting,
+                                state.exportCompleted,
+                                state.exportTotal,
+                            ),
                             completed = state.exportCompleted,
                             total = state.exportTotal,
+                        )
+                    }
+                    if (pasting) {
+                        WorkspaceOperationProgressCard(
+                            text = stringResource(
+                                R.string.workspace_detail_pasting,
+                                pasteCompleted,
+                                pasteTotal,
+                            ),
+                            completed = pasteCompleted,
+                            total = pasteTotal,
                         )
                     }
                     state.error?.let { ErrorCard(it) }
@@ -1040,9 +1162,14 @@ private fun WorkspaceFilesPage(
                         selectedPaths = selectedPaths + entry.path
                     },
                     onOpen = {
-                        if (selecting && !entry.isDirectory) toggleSelection(entry) else onOpen(entry)
+                        if (selecting) toggleSelection(entry) else onOpen(entry)
                     },
                     onDelete = { onDelete(entry) },
+                    onRename = { onRename(entry) },
+                    onCopy = { onCopy(listOf(entry)) },
+                    onCut = { onCut(listOf(entry)) },
+                    onRootDelete = { onRootDelete(entry) },
+                    canRootDelete = canRootDelete,
                     onExport = { onExport(entry) },
                     onShare = { onShare(entry) },
                 )
@@ -1062,30 +1189,67 @@ private fun WorkspaceFilesPage(
                 colors = CustomColors.floatingToolbarColors,
                 leadingContent = {
                     IconButton(onClick = { exitSelection() }) {
-                        Icon(HugeIcons.Cancel01, contentDescription = "取消多选")
+                        Icon(
+                            HugeIcons.Cancel01,
+                            contentDescription = stringResource(R.string.media_creation_page_exit_selection),
+                        )
                     }
                 },
                 trailingContent = {
                     IconButton(
                         onClick = {
-                            selectedPaths = if (allSelected) emptySet() else files.map { it.path }.toSet()
+                            selectedPaths = if (allSelected) emptySet() else entries.map { it.path }.toSet()
                         },
                     ) {
-                        Icon(HugeIcons.CheckList, contentDescription = if (allSelected) "取消全选" else "全选")
+                        Icon(
+                            HugeIcons.CheckList,
+                            contentDescription = if (allSelected) {
+                                stringResource(R.string.media_creation_page_deselect_all)
+                            } else {
+                                stringResource(R.string.media_creation_page_select_all)
+                            },
+                        )
                     }
                 },
             ) {
-                Button(
-                    onClick = { onBatchExport(selectedFiles) },
+                IconButton(
+                    onClick = {
+                        onCut(selectedEntries)
+                        exitSelection()
+                    },
+                    enabled = selectedEntries.isNotEmpty(),
+                ) {
+                    Icon(HugeIcons.Scissor01, contentDescription = stringResource(R.string.workspace_detail_cut))
+                }
+                IconButton(
+                    onClick = {
+                        onCopy(selectedEntries)
+                        exitSelection()
+                    },
+                    enabled = selectedEntries.isNotEmpty(),
+                ) {
+                    Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.workspace_detail_copy))
+                }
+                IconButton(
+                    onClick = {
+                        onDeleteMany(selectedEntries)
+                        exitSelection()
+                    },
+                    enabled = selectedEntries.isNotEmpty(),
+                ) {
+                    Icon(HugeIcons.Delete01, contentDescription = stringResource(R.string.common_delete))
+                }
+                IconButton(
+                    onClick = {
+                        onBatchExport(selectedFiles)
+                        exitSelection()
+                    },
                     enabled = selectedFiles.isNotEmpty() && !state.exporting,
                 ) {
                     Icon(
-                        imageVector = HugeIcons.FileExport,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize),
+                        HugeIcons.FileExport,
+                        contentDescription = stringResource(R.string.common_export),
                     )
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text("导出 (${selectedFiles.size})")
                 }
             }
         }
@@ -1127,16 +1291,23 @@ private fun WorkspacePathBar(
     path: String,
     canGoUp: Boolean,
     onGoUp: () -> Unit,
+    onNavigate: (String) -> Unit,
 ) {
+    val segments = remember(path) { breadcrumbSegments(path) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(path) {
+        // 进入更深的目录时滚到末尾, 当前目录始终可见
+        listState.scrollToItem(segments.lastIndex)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = CircleShape,
         color = CustomColors.listItemColors.containerColor,
     ) {
         Row(
-            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp, end = 20.dp),
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             FilledTonalIconButton(
                 enabled = canGoUp,
@@ -1144,44 +1315,62 @@ private fun WorkspacePathBar(
             ) {
                 Icon(HugeIcons.ArrowTurnBackward, contentDescription = null)
             }
-            Text(
-                text = path.ifBlank { "/" },
+            LazyRow(
+                state = listState,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                // 路径太长时省略开头，当前所在的目录始终看得到
-                overflow = TextOverflow.StartEllipsis,
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                itemsIndexed(
+                    items = segments,
+                    key = { index, segment -> "$index:${segment.second}" },
+                ) { index, segment ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 根段本身就是斜杠, 不再给它后面的第一段加分隔符
+                        if (index > 1) {
+                            Text(
+                                text = "/",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val current = index == segments.lastIndex
+                        Text(
+                            text = segment.first,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !current) { onNavigate(segment.second) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .widthIn(max = 180.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (current) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
-@Composable
-private fun ExportProgressCard(
-    completed: Int,
-    total: Int,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = CustomColors.listItemColors.containerColor,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "正在导出 $completed/$total",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            LinearWavyProgressIndicator(
-                progress = { if (total > 0) completed.toFloat() / total else 0f },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+/** 面包屑的每一段: 显示名 + 可跳转的完整路径, 最后一段是当前目录。 */
+private fun breadcrumbSegments(path: String): List<Pair<String, String>> {
+    val normalized = path.trim('/')
+    if (normalized.isEmpty()) return listOf("/" to "")
+    val segments = mutableListOf("/" to "")
+    val builder = StringBuilder()
+    normalized.split('/').forEach { part ->
+        if (builder.isNotEmpty()) builder.append('/')
+        builder.append(part)
+        segments += part to builder.toString()
     }
+    return segments
 }
 
 @Composable
@@ -1194,9 +1383,14 @@ private fun WorkspaceFileItem(
     onResolveImage: suspend () -> File?,
     selecting: Boolean,
     selected: Boolean,
+    canRootDelete: Boolean,
     onLongClick: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
+    onRename: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onRootDelete: () -> Unit,
     onExport: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1233,8 +1427,7 @@ private fun WorkspaceFileItem(
             .clip(shape)
             .combinedClickable(
                 onClick = onOpen,
-                onLongClick = if (entry.isDirectory) null else onLongClick,
-                onLongClickLabel = if (entry.isDirectory) null else "选择文件",
+                onLongClick = onLongClick,
             ),
         shape = shape,
         color = containerColor,
@@ -1322,9 +1515,7 @@ private fun WorkspaceFileItem(
                     modifier = Modifier.size(48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!entry.isDirectory) {
-                        Checkbox(checked = selected, onCheckedChange = null)
-                    }
+                    Checkbox(checked = selected, onCheckedChange = null)
                 }
             } else {
                 val context = LocalContext.current
@@ -1345,6 +1536,27 @@ private fun WorkspaceFileItem(
                                 )
                             )
                         }
+                        add(
+                            ItemAction(
+                                text = stringResource(R.string.workspace_detail_copy),
+                                icon = HugeIcons.Copy01,
+                                onClick = onCopy,
+                            )
+                        )
+                        add(
+                            ItemAction(
+                                text = stringResource(R.string.workspace_detail_cut),
+                                icon = HugeIcons.Scissor01,
+                                onClick = onCut,
+                            )
+                        )
+                        add(
+                            ItemAction(
+                                text = stringResource(R.string.workspace_detail_rename),
+                                icon = HugeIcons.PencilEdit01,
+                                onClick = onRename,
+                            )
+                        )
                         if (!entry.isDirectory) {
                             add(
                                 ItemAction(
@@ -1358,6 +1570,16 @@ private fun WorkspaceFileItem(
                                     text = stringResource(R.string.common_share),
                                     icon = HugeIcons.Share08,
                                     onClick = onShare,
+                                )
+                            )
+                        }
+                        if (canRootDelete) {
+                            add(
+                                ItemAction(
+                                    text = stringResource(R.string.workspace_delete_use_root),
+                                    icon = HugeIcons.Shield01,
+                                    destructive = true,
+                                    onClick = onRootDelete,
                                 )
                             )
                         }

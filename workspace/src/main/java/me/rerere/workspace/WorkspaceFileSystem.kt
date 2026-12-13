@@ -33,6 +33,24 @@ class WorkspaceFileSystem(
             .map { it.toEntry(root) }
     }
 
+    /** 路径是否存在; 路径越界或无法解析时返回 false。 */
+    fun exists(root: File, path: String): Boolean = runCatching {
+        resolvePath(root, path).exists()
+    }.getOrDefault(false)
+
+    /** 新建一级目录; 目标已存在时报错, 不静默复用。 */
+    fun createDirectory(root: File, path: String): WorkspaceFileEntry {
+        require(path.isNotBlank() && path != ".") { "Directory name is required" }
+        val dir = resolvePath(root, path)
+        require(!dir.exists()) { "Path already exists: $path" }
+        val parent = dir.parentFile
+        require(parent != null && (parent.isDirectory || parent.mkdirs())) {
+            "Failed to create parent directory: $path"
+        }
+        require(dir.mkdir()) { "Failed to create directory: $path" }
+        return dir.toEntry(root)
+    }
+
     fun readText(root: File, path: String, charset: Charset = StandardCharsets.UTF_8): String {
         val file = resolvePath(root, path)
         require(file.exists()) { "File does not exist: $path" }
@@ -199,19 +217,73 @@ class WorkspaceFileSystem(
         val sourceFile = resolvePath(root, source)
         val targetFile = resolvePath(root, target)
         require(sourceFile.exists()) { "Source does not exist: $source" }
+        require(sourceFile.canonicalPath != targetFile.canonicalPath) {
+            "Source and target are the same: $source"
+        }
+        require(
+            !(sourceFile.isDirectory &&
+                targetFile.canonicalPath.startsWith(sourceFile.canonicalPath + File.separator))
+        ) {
+            "Cannot move a directory into itself"
+        }
         if (targetFile.exists()) {
             require(overwrite) { "Target already exists: $target" }
-            if (targetFile.isDirectory) {
-                targetFile.deleteRecursively()
-            } else {
-                targetFile.delete()
+            require(delete(root, target, recursive = true).deleted) {
+                "Failed to replace target: $target"
             }
         }
         targetFile.parentFile?.mkdirs()
-        require(sourceFile.renameTo(targetFile)) {
-            "Failed to move $source to $target"
+        if (!sourceFile.renameTo(targetFile)) {
+            // 目标落在另一个挂载点(如共享存储)时 rename 会失败, 退化为复制后删除源
+            copyTree(sourceFile, targetFile)
+            require(delete(root, source, recursive = true).deleted) {
+                "Failed to remove source after moving: $source"
+            }
         }
         return targetFile.toEntry(root)
+    }
+
+    /** 复制文件或目录; 软链接按链接本身复制, 不展开目标。 */
+    fun copy(root: File, source: String, target: String, overwrite: Boolean = false): WorkspaceFileEntry {
+        require(source.isNotBlank() && source != ".") { "Refusing to copy workspace root" }
+        val sourceFile = resolvePath(root, source)
+        val targetFile = resolvePath(root, target)
+        require(sourceFile.exists()) { "Source does not exist: $source" }
+        require(sourceFile.canonicalPath != targetFile.canonicalPath) {
+            "Source and target are the same: $source"
+        }
+        require(
+            !(sourceFile.isDirectory &&
+                targetFile.canonicalPath.startsWith(sourceFile.canonicalPath + File.separator))
+        ) {
+            "Cannot copy a directory into itself"
+        }
+        if (targetFile.exists()) {
+            require(overwrite) { "Target already exists: $target" }
+            require(delete(root, target, recursive = true).deleted) {
+                "Failed to replace target: $target"
+            }
+        }
+        targetFile.parentFile?.mkdirs()
+        copyTree(sourceFile, targetFile)
+        return targetFile.toEntry(root)
+    }
+
+    private fun copyTree(source: File, target: File) {
+        if (Files.isSymbolicLink(source.toPath())) {
+            Files.createSymbolicLink(target.toPath(), Files.readSymbolicLink(source.toPath()))
+            return
+        }
+        if (!source.isDirectory) {
+            source.copyTo(target, overwrite = false)
+            return
+        }
+        require(target.mkdir() || target.isDirectory) {
+            "Failed to create directory: ${target.name}"
+        }
+        source.listFiles()?.forEach { child ->
+            copyTree(child, File(target, child.name))
+        }
     }
 
     fun glob(root: File, pattern: String, path: String = ""): List<WorkspaceFileEntry> {
