@@ -88,6 +88,7 @@ fun ImportExportTab(
         running?.kind == BackupTaskKind.WORKSPACE_RESTORE
     val pendingRestore by vm.pendingWorkspaceRestore.collectAsStateWithLifecycle()
     val pendingMerge by vm.pendingMergeRestore.collectAsStateWithLifecycle()
+    val deepSeekImportResult by vm.deepSeekImportResult.collectAsStateWithLifecycle()
     val sizes by vm.workspaceSizesState.collectAsStateWithLifecycle()
     val sizesReady by vm.workspaceSizesReady.collectAsStateWithLifecycle()
     val rootfsGaps by vm.rootfsGaps.collectAsStateWithLifecycle()
@@ -192,6 +193,7 @@ fun ImportExportTab(
                 "workspace" -> vm.startWorkspaceImport(it)
                 "chatbox" -> vm.startChatboxImport(it)
                 "cherry" -> vm.startCherryImport(it)
+                "deepseek" -> vm.startDeepSeekImport(it)
             }
         }
     }
@@ -373,6 +375,20 @@ fun ImportExportTab(
             item(
                 onClick = if (!isRunning) {
                     {
+                        importType = "deepseek"
+                        openDocumentLauncher.launch(arrayOf("application/zip"))
+                    }
+                } else null,
+                headlineContent = { Text(stringResource(R.string.backup_page_import_from_deepseek)) },
+                supportingContent = { Text(stringResource(R.string.backup_page_import_deepseek_desc)) },
+                leadingContent = {
+                    BackupActionIcon(HugeIcons.FileImport, loading = isChatImporting && importType == "deepseek")
+                },
+            )
+
+            item(
+                onClick = if (!isRunning) {
+                    {
                         importType = "chatbox"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
@@ -434,6 +450,29 @@ fun ImportExportTab(
             dismissButton = {
                 TextButton(onClick = { showImportConfirmDialog = false }) {
                     Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    deepSeekImportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissDeepSeekImportResult() },
+            title = { Text(stringResource(R.string.backup_page_import_deepseek_complete)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.backup_page_import_deepseek_summary,
+                        result.importedConversations,
+                        result.skippedExistingConversations,
+                        result.skippedEmptyConversations,
+                        result.missingAttachments,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.dismissDeepSeekImportResult() }) {
+                    Text(stringResource(R.string.confirm))
                 }
             },
         )

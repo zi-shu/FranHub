@@ -113,6 +113,40 @@ val RECOMMENDED_PROVIDERS: List<ProviderSetting> = listOf(
         },
         useResponseApi = true,
     ),
+    ProviderSetting.OpenAI(
+        id = SEAN_AI_PROVIDER_ID,
+        name = "Sean AI",
+        baseUrl = "https://api.seanaiai.org/v1",
+        apiKey = SEAN_AI_TRIAL_API_KEY,
+        enabled = true,
+        models = SEAN_AI_MODELS,
+        description = {
+            FullDescription(
+                text = "免注册打开直接试聊！支持 Gemini、DeepSeek、Claude、入梦等主力模型，包月不限次数畅聊，注册签到还送免费额度。",
+                DescriptionLink(text = "开通包月无限卡", url = "https://go.toter.me/buy?from=rikkahub"),
+                DescriptionLink(text = "官网 / 免费领额度", url = "https://go.toter.me/rikkahub?from=rikkahub"),
+            )
+        },
+        shortDescription = {
+            ShortDescription("免注册开箱即聊 · 包月畅聊 Gemini / DeepSeek / Claude / 入梦")
+        },
+    ),
+    ProviderSetting.OpenAI(
+        id = Uuid.parse("66b91691-6ea3-43d5-9cbf-256adf719206"),
+        name = "小力孩文游AI",
+        baseUrl = "https://wen.ygxnhzy.cn/v1",
+        apiKey = "",
+        enabled = true,
+        description = {
+            FullDescription(
+                text = "主打 DeepSeek 系列（v3.2 满血版；v4pro、4.1、1017 全天谷价），为角色扮演与长剧情打造",
+                DescriptionLink(prefix = "官网：", text = "https://wen.ygxnhzy.cn", url = "https://wen.ygxnhzy.cn"),
+            )
+        },
+        shortDescription = {
+            ShortDescription("主打 DeepSeek 系列，为角色扮演与长剧情打造")
+        },
+    ),
 )
 
 private data class DescriptionLink(

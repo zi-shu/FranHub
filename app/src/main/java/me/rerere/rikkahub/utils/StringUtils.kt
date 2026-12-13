@@ -1,10 +1,24 @@
 package me.rerere.rikkahub.utils
 
 import org.apache.commons.text.StringEscapeUtils
+import java.net.URLConnection
 import java.net.URLDecoder
 import java.net.URLEncoder
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+
+/**
+ * 按扩展名猜 MIME 类型。
+ *
+ * Android 9/10 的 URLConnection.guessContentTypeFromName 在最后一个点之前出现 '#' 时会抛
+ * StringIndexOutOfBoundsException，所以只把扩展名交给它。
+ */
+fun guessMimeTypeFromFileName(fileName: String): String {
+    val ext = fileName.substringAfterLast('/').substringAfterLast('.', "").filter { it.isLetterOrDigit() }
+    return ext.takeIf { it.isNotEmpty() }
+        ?.let { URLConnection.guessContentTypeFromName("file.${it.lowercase()}") }
+        ?: "application/octet-stream"
+}
 
 fun String.urlEncode(): String {
     return URLEncoder.encode(this, "UTF-8")

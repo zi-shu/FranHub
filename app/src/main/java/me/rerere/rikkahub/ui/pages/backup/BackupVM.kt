@@ -42,6 +42,8 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
+import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
+import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.data.sync.S3BackupItem
@@ -69,6 +71,7 @@ class BackupVM(
     private val s3Sync: S3Sync,
     private val conversationRepository: ConversationRepository,
     private val filesManager: FilesManager,
+    private val deepSeekMigrator: DeepSeekMigrator,
     private val backupManager: BackupManager,
     private val workspaceManager: WorkspaceManager,
     private val workspaceDao: WorkspaceDAO,
@@ -93,6 +96,9 @@ class BackupVM(
 
     /** 本地备份里勾选的工作区根目录；空集合表示按「全选」处理。 */
     val selectedWorkspaceRoots = MutableStateFlow<Set<String>>(emptySet())
+
+    /** DeepSeek 导入结果，备份页用它弹结果摘要。 */
+    val deepSeekImportResult = MutableStateFlow<DeepSeekImportResult?>(null)
 
     val workspaces = workspaceDao.listFlow().stateIn(
         scope = viewModelScope,
@@ -574,6 +580,14 @@ class BackupVM(
         } finally {
             temp.delete()
         }
+    }
+
+    fun startDeepSeekImport(uri: Uri) = launchTask(BackupTaskKind.CHATBOX_IMPORT, restartRequired = false) {
+        deepSeekImportResult.value = deepSeekMigrator.import(uri)
+    }
+
+    fun dismissDeepSeekImportResult() {
+        deepSeekImportResult.value = null
     }
 
     private fun copyToCache(uri: Uri, prefix: String): File {

@@ -62,7 +62,6 @@ import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANTS_IDS
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
@@ -85,6 +84,7 @@ import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlinx.coroutines.flow.flowOf
 import kotlin.uuid.Uuid
 
 @Composable
@@ -105,6 +105,10 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     // 待复制的助手(仅在有独立记忆时需要询问是否一并复制)
     var cloneTarget by remember { mutableStateOf<Assistant?>(null) }
     var cloneWithMemories by remember { mutableStateOf(false) }
+    // 删除确认框用：该助手若有会话文件夹，DSH 同步会把它一并删掉
+    val deleteTargetFolders by remember(deleteTarget) {
+        deleteTarget?.let { vm.foldersOf(it.id) } ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(emptyList())
 
     // 根据搜索关键词和选中的标签过滤助手
     val filteredAssistants = remember(settings.assistants, selectedTagIds, searchQuery) {
@@ -261,7 +265,16 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
         },
         onDismiss = { deleteTarget = null },
     ) {
-        Text(stringResource(R.string.assistant_page_delete_dialog_text))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.assistant_page_delete_dialog_text))
+            if (deleteTargetFolders.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.assistant_page_delete_sync_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 
     RikkaConfirmDialog(
@@ -513,7 +526,7 @@ private fun AssistantItem(
                         text = stringResource(R.string.assistant_page_delete),
                         icon = HugeIcons.Delete01,
                         destructive = true,
-                        enabled = assistant.id !in DEFAULT_ASSISTANTS_IDS,
+                        enabled = settings.assistants.size > 1,
                         onClick = onDelete,
                     ),
                 )

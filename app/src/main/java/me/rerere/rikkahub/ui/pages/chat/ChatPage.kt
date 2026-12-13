@@ -69,6 +69,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
@@ -96,6 +97,8 @@ import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.context.LocalConversationId
+import me.rerere.rikkahub.ui.components.message.LocalUsageSheetRequest
+import me.rerere.rikkahub.ui.components.message.MessageUsageSheet
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
@@ -476,7 +479,22 @@ private fun ChatPageContent(
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
-            CompositionLocalProvider(LocalConversationId provides conversation.id) {
+            // 用量详情是模态 Sheet，状态放在页面级：页面只有一处 Sheet 状态，也方便以后加联动
+            var usageSheetMessage by remember { mutableStateOf<UIMessage?>(null) }
+            val focusManager = LocalFocusManager.current
+            val keyboardController = LocalSoftwareKeyboardController.current
+            val openUsageSheet = remember {
+                { message: UIMessage ->
+                    // 打开前先收键盘并清焦点，照 ChatFilesPickerSheet 的先例
+                    keyboardController?.hide()
+                    focusManager.clearFocus(force = true)
+                    usageSheetMessage = message
+                }
+            }
+            CompositionLocalProvider(
+                LocalConversationId provides conversation.id,
+                LocalUsageSheetRequest provides openUsageSheet,
+            ) {
             ChatList(
                 innerPadding = innerPadding,
                 conversation = conversation,
@@ -545,6 +563,13 @@ private fun ChatPageContent(
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
             )
+            }
+
+            usageSheetMessage?.let { message ->
+                MessageUsageSheet(
+                    message = message,
+                    onDismiss = { usageSheetMessage = null },
+                )
             }
         }
 

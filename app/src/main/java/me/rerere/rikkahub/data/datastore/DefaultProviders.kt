@@ -8,13 +8,62 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.QuotaQuery
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+import me.rerere.rikkahub.utils.base64Decode
 import kotlin.uuid.Uuid
 
 val DEFAULT_AUTO_MODEL_ID = Uuid.parse("b7055fb4-39f9-4042-a88a-0d80ed76cf08")
+
+/** 内置 DeepSeek 提供商，快速入门页的迁移流程会直接跳到它 */
+val DEEPSEEK_PROVIDER_ID = Uuid.parse("f099ad5b-ef03-446d-8e78-7e36787f780b")
+
+/** Sean AI 内置提供商，推荐列表里也用同一个 id */
+val SEAN_AI_PROVIDER_ID = Uuid.parse("d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7")
+
+/** Sean AI 官方提供的公开体验 Key，网关侧做了免费限额，不支持余额查询 */
+internal val SEAN_AI_TRIAL_API_KEY = "c2stTmpNTnk1RUtLZFNTWWxNR05hSFhKN1NjczJmZDRLUEREYURmaHpjcmVDa0RhYW5J".base64Decode()
+
+/** Sean AI 预置模型，按官方给的顺序排列 */
+internal val SEAN_AI_MODELS = listOf(
+    Model(
+        id = Uuid.parse("cf44fe16-8dd3-4eef-9f8a-f5d1dd6dfa85"),
+        modelId = "gemini-3.1-pro",
+        displayName = "Gemini 3.1 Pro",
+        inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+    Model(
+        id = Uuid.parse("198ce89f-3ced-46e5-be84-0ad011081a9c"),
+        modelId = "deepseek-v4.1-flash",
+        displayName = "DeepSeek V4.1 Flash",
+        inputModalities = listOf(Modality.TEXT),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL),
+    ),
+    Model(
+        id = Uuid.parse("76744412-36ac-48a8-9f8c-1c4998ecfe58"),
+        modelId = "deepseek-v4-pro",
+        displayName = "DeepSeek V4 Pro",
+        inputModalities = listOf(Modality.TEXT),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+    Model(
+        id = Uuid.parse("3599ef7a-3e13-4950-aee3-974c1940cf63"),
+        modelId = "入梦 Flash",
+        displayName = "入梦 Flash",
+        inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+)
 
 val DEFAULT_PROVIDERS = listOf(
     ProviderSetting.OpenAI(
@@ -105,7 +154,7 @@ val DEFAULT_PROVIDERS = listOf(
         },
     ),
     ProviderSetting.OpenAI(
-        id = Uuid.parse("f099ad5b-ef03-446d-8e78-7e36787f780b"),
+        id = DEEPSEEK_PROVIDER_ID,
         name = "DeepSeek",
         baseUrl = "https://api.deepseek.com/v1",
         apiKey = "",
@@ -302,6 +351,94 @@ val DEFAULT_PROVIDERS = listOf(
             Text("主要为 RP 玩家服务的站点")
         },
     ),
+    ProviderSetting.OpenAI(
+        id = Uuid.parse("66b91691-6ea3-43d5-9cbf-256adf719206"),
+        name = "小力孩文游AI",
+        baseUrl = "https://wen.ygxnhzy.cn/v1",
+        apiKey = "",
+        enabled = true,
+        builtIn = true,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("主打 DeepSeek 系列（v3.2 满血版；v4pro、4.1、1017 全天谷价），为角色扮演与长剧情打造")
+                    appendLine()
+                    append("官网：")
+                    withLink(LinkAnnotation.Url("https://wen.ygxnhzy.cn")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://wen.ygxnhzy.cn")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("主打 DeepSeek 系列，为角色扮演与长剧情打造")
+        },
+    ),
+    ProviderSetting.OpenAI(
+        id = Uuid.parse("228e2443-f3bb-4222-970c-2c800aff514d"),
+        name = "钠API",
+        baseUrl = "https://naapi.cc/v1",
+        apiKey = "",
+        enabled = true,
+        builtIn = true,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("钠API（naapi.cc）是 OpenAI 兼容的 LLM 网关，以优惠价格提供 OpenAI、Anthropic、Google 等 300+ 模型访问")
+                    appendLine()
+                    append("官网：")
+                    withLink(LinkAnnotation.Url("https://naapi.cc/register?aff=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://naapi.cc")
+                        }
+                    }
+                    appendLine()
+                    append("充值：")
+                    withLink(LinkAnnotation.Url("https://naapi.cc/console/topup")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://naapi.cc/console/topup")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("OpenAI 兼容网关，优惠价提供 300+ 模型")
+        },
+    ),
+    ProviderSetting.OpenAI(
+        id = SEAN_AI_PROVIDER_ID,
+        name = "Sean AI",
+        baseUrl = "https://api.seanaiai.org/v1",
+        apiKey = SEAN_AI_TRIAL_API_KEY,
+        enabled = true,
+        builtIn = true,
+        models = SEAN_AI_MODELS,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("免注册打开直接试聊！支持 Gemini、DeepSeek、Claude、入梦等主力模型，包月不限次数畅聊，注册签到还送免费额度。")
+                    appendLine()
+                    withLink(LinkAnnotation.Url("https://go.toter.me/buy?from=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("开通包月无限卡")
+                        }
+                    }
+                    appendLine()
+                    withLink(LinkAnnotation.Url("https://go.toter.me/rikkahub?from=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("官网 / 免费领额度")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("免注册开箱即聊 · 包月畅聊 Gemini / DeepSeek / Claude / 入梦")
+        },
+    ),
     ProviderSetting.Claude(
         id = Uuid.parse("b4deabea-20fb-4101-a74c-65679c7e4754"),
         name = "MiniMax",
@@ -317,5 +454,10 @@ val DEFAULT_PROVIDERS = listOf(
         apiKey = "",
         enabled = true,
         builtIn = true,
+        quotaQuery = QuotaQuery(
+            enabled = true,
+            url = "{{baseUrl}}/platform/balance",
+            resultPath = "balance_infos[0].total_available",
+        ),
     ),
 )

@@ -2,7 +2,22 @@ package me.rerere.rikkahub.data.datastore
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
-    withBuiltInDefaults().withoutInvalidReferences().withValuesInRange()
+    withBuiltInDefaults().withoutInvalidReferences().withValuesInRange().migrateDisplaySetting()
+
+// 旧版本把「自动滚动」存成布尔值 enableAutoScroll，升级后改成 chatScrollMode 枚举：
+// true(默认, 跟随回复) -> FOLLOW_REPLY，false(关闭自动滚动) -> PIN_MESSAGE。
+// DisplaySetting 整段存 JSON 且 ignoreUnknownKeys=true，删掉 enableAutoScroll 后老值会被静默忽略，
+// 所以保留一个可空的旧字段读老值，迁移后置空；置空后不再映射，幂等。
+private fun Settings.migrateDisplaySetting(): Settings {
+    val display = displaySetting
+    val legacy = display.enableAutoScroll ?: return this
+    return copy(
+        displaySetting = display.copy(
+            chatScrollMode = if (legacy) ChatScrollMode.FOLLOW_REPLY else ChatScrollMode.PIN_MESSAGE,
+            enableAutoScroll = null,
+        )
+    )
+}
 
 // 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
 internal fun Settings.withBuiltInDefaults(): Settings {
@@ -31,12 +46,8 @@ internal fun Settings.withBuiltInDefaults(): Settings {
             else -> provider
         }
     }.toMutableList()
-    val assistants = this.assistants.ifEmpty { DEFAULT_ASSISTANTS }.toMutableList()
-    DEFAULT_ASSISTANTS.forEach { defaultAssistant ->
-        if (assistants.none { it.id == defaultAssistant.id }) {
-            assistants.add(defaultAssistant.copy())
-        }
-    }
+    // 内置助手可以删除，只在一个都不剩时补回，不按 id 逐个补齐
+    val assistants = this.assistants.ifEmpty { DEFAULT_ASSISTANTS }
     val ttsProviders = this.ttsProviders.ifEmpty { DEFAULT_TTS_PROVIDERS }.toMutableList()
     DEFAULT_TTS_PROVIDERS.forEach { defaultTTSProvider ->
         if (ttsProviders.none { provider -> provider.id == defaultTTSProvider.id }) {
@@ -60,6 +71,11 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
     return settings.copy(
+        // 选中的助手被删除后改选第一个，避免直接读 assistantId 的地方拿到失效的 ID
+        assistantId = settings.assistantId
+            .takeIf { id -> settings.assistants.any { it.id == id } }
+            ?: settings.assistants.firstOrNull()?.id
+            ?: settings.assistantId,
         providers = settings.providers.distinctBy { it.id }.map { provider ->
             provider.copyProvider(models = provider.models.distinctBy { model -> model.id })
         },
