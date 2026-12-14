@@ -179,7 +179,6 @@ fun WorkspaceDetailPage(id: String) {
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var newFolderRequested by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
-    var deleteManyTarget by remember { mutableStateOf<List<WorkspaceFileEntry>?>(null) }
     var rootDeleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
     var previewImageUri by remember { mutableStateOf<String?>(null) }
@@ -205,10 +204,14 @@ fun WorkspaceDetailPage(id: String) {
         if (uri == null) return@rememberLauncherForActivityResult
         vm.exportFile(entry, uri, context.contentResolver)
     }
+    var pendingExportSelectionExit by remember { mutableStateOf<(() -> Unit)?>(null) }
     val directoryExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
+        val exitSelection = pendingExportSelectionExit
+        pendingExportSelectionExit = null
         vm.exportFilesToDirectory(uri, context.contentResolver)
+        if (uri != null) exitSelection?.invoke()
     }
 
     val onFilesTab = pagerState.currentPage == WorkspaceDetailTab.FILES.ordinal
@@ -342,15 +345,18 @@ fun WorkspaceDetailPage(id: String) {
                             }
                         },
                         onDelete = { deleteTarget = it },
-                        onDeleteMany = { deleteManyTarget = it },
+                        onDeleteMany = { entries -> vm.deleteEntries(entries) },
                         onRootDelete = { rootDeleteTarget = it },
                         onRename = { renameTarget = it },
                         onCopy = vm::copyToClipboard,
                         onCut = vm::cutToClipboard,
                         onPaste = vm::pasteClipboard,
                         onClearClipboard = vm::clearClipboard,
-                        onBatchExport = { entries ->
-                            if (vm.prepareBatchExport(entries)) directoryExportLauncher.launch(null)
+                        onBatchExport = { entries, onStarted ->
+                            if (vm.prepareBatchExport(entries)) {
+                                pendingExportSelectionExit = onStarted
+                                directoryExportLauncher.launch(null)
+                            }
                         },
                         onExport = { entry ->
                             exportTarget = entry
@@ -521,17 +527,6 @@ fun WorkspaceDetailPage(id: String) {
             onConfirm = { name ->
                 vm.renameEntry(entry, name)
                 renameTarget = null
-            },
-        )
-    }
-
-    deleteManyTarget?.let { entries ->
-        WorkspaceDeleteManyDialog(
-            count = entries.size,
-            onDismiss = { deleteManyTarget = null },
-            onConfirm = {
-                vm.deleteEntries(entries)
-                deleteManyTarget = null
             },
         )
     }
@@ -1038,11 +1033,12 @@ private fun WorkspaceFilesPage(
     onPaste: () -> Unit,
     onClearClipboard: () -> Unit,
     onExport: (WorkspaceFileEntry) -> Unit,
-    onBatchExport: (List<WorkspaceFileEntry>) -> Unit,
+    onBatchExport: (List<WorkspaceFileEntry>, onStarted: () -> Unit) -> Unit,
     onShare: (WorkspaceFileEntry) -> Unit,
 ) {
     var selecting by remember(state.area, state.path) { mutableStateOf(false) }
     var selectedPaths by remember(state.area, state.path) { mutableStateOf(emptySet<String>()) }
+    var deleteManyTarget by remember(state.area, state.path) { mutableStateOf<List<WorkspaceFileEntry>?>(null) }
     val entries = state.entries
     val selectedEntries = entries.filter { it.path in selectedPaths }
     // 批量导出只认文件; 剪切、复制、删除对目录同样有效
@@ -1231,19 +1227,13 @@ private fun WorkspaceFilesPage(
                     Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.workspace_detail_copy))
                 }
                 IconButton(
-                    onClick = {
-                        onDeleteMany(selectedEntries)
-                        exitSelection()
-                    },
+                    onClick = { deleteManyTarget = selectedEntries },
                     enabled = selectedEntries.isNotEmpty(),
                 ) {
                     Icon(HugeIcons.Delete01, contentDescription = stringResource(R.string.common_delete))
                 }
                 IconButton(
-                    onClick = {
-                        onBatchExport(selectedFiles)
-                        exitSelection()
-                    },
+                    onClick = { onBatchExport(selectedFiles) { exitSelection() } },
                     enabled = selectedFiles.isNotEmpty() && !state.exporting,
                 ) {
                     Icon(
@@ -1252,6 +1242,17 @@ private fun WorkspaceFilesPage(
                     )
                 }
             }
+        }
+        deleteManyTarget?.let { entries ->
+            WorkspaceDeleteManyDialog(
+                count = entries.size,
+                onDismiss = { deleteManyTarget = null },
+                onConfirm = {
+                    deleteManyTarget = null
+                    onDeleteMany(entries)
+                    exitSelection()
+                },
+            )
         }
     }
 }

@@ -120,6 +120,7 @@ fun ChatPage(
     files: List<Uri>,
     nodeId: Uuid? = null,
     folderId: String? = null,
+    inheritFolder: Boolean = false,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -145,8 +146,10 @@ fun ChatPage(
     }
     val drawerVm: ChatDrawerVM = koinViewModel(viewModelStoreOwner = LocalContext.current as ComponentActivity)
     val selectedFolderId by drawerVm.selectedFolderId.collectAsStateWithLifecycle()
-    LaunchedEffect(routeFolderId, selectedFolderId) {
-        vm.updateDraftFolder(routeFolderId ?: selectedFolderId)
+    LaunchedEffect(routeFolderId, selectedFolderId, inheritFolder) {
+        vm.updateDraftFolder(
+            if (inheritFolder) routeFolderId else routeFolderId ?: selectedFolderId
+        )
     }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -380,7 +383,11 @@ private fun ChatPageContent(
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
                     onNewChat = {
-                        navigateToChatPage(navController)
+                        navigateToChatPage(
+                            navController,
+                            folderId = conversation.folderId,
+                            inheritFolder = true,
+                        )
                     },
                     onShowOverview = {
                         selectionState.selecting = false

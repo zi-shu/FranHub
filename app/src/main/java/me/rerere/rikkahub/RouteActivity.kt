@@ -361,7 +361,8 @@ class RouteActivity : ComponentActivity() {
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parse(it) },
-                                    folderId = key.folderId
+                                    folderId = key.folderId,
+                                    inheritFolder = key.inheritFolder
                                 )
                             }
 
@@ -664,7 +665,9 @@ sealed interface Screen : NavKey {
         val files: List<String> = emptyList(),
         val nodeId: String? = null,
         /** 新会话要归入的文件夹。从分组侧栏某个文件夹的「新建」进入时带上。 */
-        val folderId: String? = null
+        val folderId: String? = null,
+        /** 为 true 时明确使用 folderId（可为空）作为新会话文件夹，不再被抽屉当前文件夹兜底覆盖。 */
+        val inheritFolder: Boolean = false
     ) : Screen
 
     @Serializable

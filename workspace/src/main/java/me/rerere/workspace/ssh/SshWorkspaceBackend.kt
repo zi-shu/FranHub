@@ -51,7 +51,6 @@ class SshWorkspaceBackend(
                     entry.attrs.toEntry(relativePath(area, child), entry.filename, isDirectory)
                 }
                 .sortedWith(compareBy<WorkspaceFileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
-                .take(workspaceConfig.maxListEntries)
         }
     }
 

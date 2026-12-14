@@ -28,7 +28,9 @@ import me.rerere.workspace.WorkspaceCommandResult
 import me.rerere.workspace.WorkspaceDeleteFailure
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceLayout
+import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceStorageArea
+import me.rerere.workspace.splitConflictName
 import java.io.File
 import java.io.InputStream
 
@@ -222,6 +224,7 @@ class WorkspaceDetailVM(
                             deleteFailureDetail = null,
                             deleteFailureEntry = null,
                             deleteFailureCanUseRoot = false,
+                            clipboard = it.clipboard?.withoutPaths(entry.path),
                         )
                     }
                     refresh()
@@ -240,7 +243,8 @@ class WorkspaceDetailVM(
                             // 只有普通删除因权限失败才给 root 选项; root 也失败时不再循环提示。
                             deleteFailureCanUseRoot = !forceRoot &&
                                 result.failure == WorkspaceDeleteFailure.PERMISSION_DENIED &&
-                                state.value.workspace?.capabilities()?.rootfs == true,
+                                state.value.workspace?.capabilities()?.rootfs == true &&
+                                state.value.workspace?.shellStatus == WorkspaceShellStatus.READY.name,
                         )
                     }
                 }
@@ -299,7 +303,12 @@ class WorkspaceDetailVM(
         val area = state.value.area
         viewModelScope.launch {
             runCatching { repository.renameFile(id, area, entry.path, target) }
-                .onSuccess { refresh() }
+                .onSuccess {
+                    _state.update { current ->
+                        current.copy(clipboard = current.clipboard?.replacePrefix(entry.path, target))
+                    }
+                    refresh()
+                }
                 .onFailure { error ->
                     _state.update { it.copy(error = error.message ?: "重命名失败") }
                 }
@@ -406,6 +415,7 @@ class WorkspaceDetailVM(
         val area = state.value.area
         viewModelScope.launch {
             var deleted = 0
+            val deletedPaths = mutableListOf<String>()
             val failures = mutableListOf<String>()
             entries.forEach { entry ->
                 ensureActive()
@@ -415,9 +425,17 @@ class WorkspaceDetailVM(
                 val outcome = result.getOrNull()
                 when {
                     outcome == null -> failures += entry.name + "：" + (result.exceptionOrNull()?.message ?: "删除失败")
-                    outcome.deleted -> deleted++
+                    outcome.deleted -> {
+                        deleted++
+                        deletedPaths += entry.path
+                    }
                     else -> failures += entry.name + "：" + (outcome.detail ?: "删除失败")
                 }
+            }
+            _state.update { current ->
+                var clipboard = current.clipboard
+                deletedPaths.forEach { path -> clipboard = clipboard?.withoutPaths(path) }
+                current.copy(clipboard = clipboard)
             }
             refresh()
             _state.update {
@@ -450,9 +468,7 @@ class WorkspaceDetailVM(
         name: String,
         area: WorkspaceStorageArea,
     ): String {
-        val stem = name.substringBeforeLast('.', name)
-        val extension = name.substringAfterLast('.', "")
-            .let { if (it.isNotEmpty() && stem != name) ".$it" else "" }
+        val (stem, extension) = splitConflictName(name)
         for (index in 1..999) {
             val candidateName = "$stem ($index)$extension"
             val candidate = if (destination.isEmpty()) candidateName else "$destination/$candidateName"
@@ -718,6 +734,28 @@ data class WorkspaceClipboard(
     val paths: List<String>,
     val isMove: Boolean,
 )
+
+/** 删除条目后清掉剪贴板里已不存在的路径及它下面的子路径。 */
+private fun WorkspaceClipboard.withoutPaths(removed: String): WorkspaceClipboard? {
+    val kept = paths.filterNot { path ->
+        path == removed || path.startsWith("$removed/")
+    }
+    if (kept.isEmpty()) return null
+    if (kept.size == paths.size) return this
+    return copy(paths = kept)
+}
+
+/** 重命名目录后同步更新剪贴板里该目录及其子路径。 */
+private fun WorkspaceClipboard.replacePrefix(old: String, new: String): WorkspaceClipboard {
+    val updated = paths.map { path ->
+        when {
+            path == old -> new
+            path.startsWith("$old/") -> new + path.removePrefix(old)
+            else -> path
+        }
+    }
+    return if (updated == paths) this else copy(paths = updated)
+}
 
 data class WorkspaceTerminalState(
     val input: String = "",

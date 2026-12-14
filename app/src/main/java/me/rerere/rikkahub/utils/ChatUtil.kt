@@ -17,6 +17,7 @@ fun navigateToChatPage(
     initFiles: List<Uri> = emptyList(),
     nodeId: Uuid? = null,
     folderId: Uuid? = null,
+    inheritFolder: Boolean = false,
 ) {
     Log.i(TAG, "navigateToChatPage: navigate to $chatId")
     navigator.clearAndNavigate(
@@ -26,6 +27,7 @@ fun navigateToChatPage(
             files = initFiles.map { it.toString() },
             nodeId = nodeId?.toString(),
             folderId = folderId?.toString(),
+            inheritFolder = inheritFolder,
         )
     )
 }

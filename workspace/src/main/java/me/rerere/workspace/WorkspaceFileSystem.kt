@@ -12,7 +12,9 @@ import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.name
 
@@ -25,24 +27,24 @@ class WorkspaceFileSystem(
         val dir = resolvePath(root, path)
         require(dir.exists()) { "Path does not exist: $path" }
         require(dir.isDirectory) { "Path is not a directory: $path" }
-        return dir.listFiles()
-            .orEmpty()
+        val children = dir.listFiles()
+            ?: throw IOException("Cannot list directory: $path")
+        return children
             .filter { !it.name.startsWith(".l2s.") }
             .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
-            .take(config.maxListEntries)
             .map { it.toEntry(root) }
     }
 
     /** 路径是否存在; 路径越界或无法解析时返回 false。 */
     fun exists(root: File, path: String): Boolean = runCatching {
-        resolvePath(root, path).exists()
+        entryExists(resolveEntryPath(root, path))
     }.getOrDefault(false)
 
     /** 新建一级目录; 目标已存在时报错, 不静默复用。 */
     fun createDirectory(root: File, path: String): WorkspaceFileEntry {
         require(path.isNotBlank() && path != ".") { "Directory name is required" }
-        val dir = resolvePath(root, path)
-        require(!dir.exists()) { "Path already exists: $path" }
+        val dir = resolveEntryPath(root, path)
+        require(!entryExists(dir)) { "Path already exists: $path" }
         val parent = dir.parentFile
         require(parent != null && (parent.isDirectory || parent.mkdirs())) {
             "Failed to create parent directory: $path"
@@ -89,11 +91,10 @@ class WorkspaceFileSystem(
     }
 
     private fun resolveConflict(file: File): File {
-        val stem = file.nameWithoutExtension
-        val ext = file.extension.let { if (it.isNotEmpty()) ".$it" else "" }
+        val (stem, ext) = splitConflictName(file.name)
         var n = 1
         var candidate: File
-        do { candidate = File(file.parentFile, "$stem ($n)$ext"); n++ } while (candidate.exists())
+        do { candidate = File(file.parentFile, "$stem ($n)$ext"); n++ } while (entryExists(candidate))
         return candidate
     }
 
@@ -112,12 +113,19 @@ class WorkspaceFileSystem(
             )
         }
         val file = try {
-            resolvePath(root, path)
+            resolveEntryPath(root, path)
         } catch (e: IllegalArgumentException) {
             return WorkspaceDeleteResult.failure(WorkspaceDeleteFailure.INVALID_PATH, path, e.message)
         }
+        if (file == root.canonicalFile) {
+            return WorkspaceDeleteResult.failure(
+                WorkspaceDeleteFailure.INVALID_PATH,
+                path,
+                "拒绝删除工作区根目录",
+            )
+        }
         val link = Files.isSymbolicLink(file.toPath())
-        if (!file.exists() && !link) {
+        if (!entryExists(file)) {
             return WorkspaceDeleteResult.failure(WorkspaceDeleteFailure.NOT_FOUND, path, "文件已不存在")
         }
         if (!link && file.isDirectory && !recursive) {
@@ -135,7 +143,16 @@ class WorkspaceFileSystem(
         if (Files.isSymbolicLink(file.toPath()) || !file.isDirectory) {
             return runDelete(file, relative)
         }
-        file.listFiles()?.forEach { child ->
+        val children = file.listFiles()
+        if (children == null) {
+            Log.w(TAG, "delete failed path=$relative cannot list directory")
+            return WorkspaceDeleteResult.failure(
+                WorkspaceDeleteFailure.IO,
+                relative,
+                "无法读取目录内容",
+            )
+        }
+        children.forEach { child ->
             val result = deleteEntry(child, "$relative/${child.name}")
             if (!result.deleted) return result
         }
@@ -214,19 +231,18 @@ class WorkspaceFileSystem(
 
     fun move(root: File, source: String, target: String, overwrite: Boolean = false): WorkspaceFileEntry {
         require(source.isNotBlank() && source != ".") { "Refusing to move workspace root" }
-        val sourceFile = resolvePath(root, source)
-        val targetFile = resolvePath(root, target)
-        require(sourceFile.exists()) { "Source does not exist: $source" }
-        require(sourceFile.canonicalPath != targetFile.canonicalPath) {
+        val sourceFile = resolveEntryPath(root, source)
+        val targetFile = resolveEntryPath(root, target)
+        val rootFile = root.canonicalFile
+        require(sourceFile != rootFile) { "Refusing to move workspace root" }
+        require(entryExists(sourceFile)) { "Source does not exist: $source" }
+        require(sourceFile.path != targetFile.path) {
             "Source and target are the same: $source"
         }
-        require(
-            !(sourceFile.isDirectory &&
-                targetFile.canonicalPath.startsWith(sourceFile.canonicalPath + File.separator))
-        ) {
+        require(!(isRealDirectory(sourceFile) && isInsideDirectory(targetFile, sourceFile))) {
             "Cannot move a directory into itself"
         }
-        if (targetFile.exists()) {
+        if (entryExists(targetFile)) {
             require(overwrite) { "Target already exists: $target" }
             require(delete(root, target, recursive = true).deleted) {
                 "Failed to replace target: $target"
@@ -246,19 +262,18 @@ class WorkspaceFileSystem(
     /** 复制文件或目录; 软链接按链接本身复制, 不展开目标。 */
     fun copy(root: File, source: String, target: String, overwrite: Boolean = false): WorkspaceFileEntry {
         require(source.isNotBlank() && source != ".") { "Refusing to copy workspace root" }
-        val sourceFile = resolvePath(root, source)
-        val targetFile = resolvePath(root, target)
-        require(sourceFile.exists()) { "Source does not exist: $source" }
-        require(sourceFile.canonicalPath != targetFile.canonicalPath) {
+        val sourceFile = resolveEntryPath(root, source)
+        val targetFile = resolveEntryPath(root, target)
+        val rootFile = root.canonicalFile
+        require(sourceFile != rootFile) { "Refusing to copy workspace root" }
+        require(entryExists(sourceFile)) { "Source does not exist: $source" }
+        require(sourceFile.path != targetFile.path) {
             "Source and target are the same: $source"
         }
-        require(
-            !(sourceFile.isDirectory &&
-                targetFile.canonicalPath.startsWith(sourceFile.canonicalPath + File.separator))
-        ) {
+        require(!(isRealDirectory(sourceFile) && isInsideDirectory(targetFile, sourceFile))) {
             "Cannot copy a directory into itself"
         }
-        if (targetFile.exists()) {
+        if (entryExists(targetFile)) {
             require(overwrite) { "Target already exists: $target" }
             require(delete(root, target, recursive = true).deleted) {
                 "Failed to replace target: $target"
@@ -269,21 +284,42 @@ class WorkspaceFileSystem(
         return targetFile.toEntry(root)
     }
 
+    private fun isRealDirectory(file: File): Boolean =
+        !Files.isSymbolicLink(file.toPath()) && file.isDirectory
+
+    /** 目标父目录解析软链接后是否落在源目录内部，避免通过软链接把目录复制进自身。 */
+    private fun isInsideDirectory(target: File, directory: File): Boolean {
+        val directoryPath = directory.canonicalFile.path
+        val parentPath = target.parentFile?.canonicalFile?.path ?: return false
+        val resolvedPath = if (target.parentFile == null) target.path else "$parentPath${File.separator}${target.name}"
+        return resolvedPath == directoryPath || resolvedPath.startsWith(directoryPath + File.separator)
+    }
+
     private fun copyTree(source: File, target: File) {
-        if (Files.isSymbolicLink(source.toPath())) {
-            Files.createSymbolicLink(target.toPath(), Files.readSymbolicLink(source.toPath()))
+        val sourcePath = source.toPath()
+        val targetPath = target.toPath()
+        if (Files.isSymbolicLink(sourcePath)) {
+            Files.createSymbolicLink(targetPath, Files.readSymbolicLink(sourcePath))
             return
         }
-        if (!source.isDirectory) {
-            source.copyTo(target, overwrite = false)
+        if (Files.isRegularFile(sourcePath)) {
+            Files.copy(sourcePath, targetPath, StandardCopyOption.COPY_ATTRIBUTES)
             return
         }
-        require(target.mkdir() || target.isDirectory) {
-            "Failed to create directory: ${target.name}"
+        if (Files.isDirectory(sourcePath)) {
+            require(target.mkdir() || target.isDirectory) {
+                "Failed to create directory: ${target.name}"
+            }
+            val children = source.listFiles()
+                ?: throw IOException("Cannot list directory: ${source.name}")
+            children.forEach { child ->
+                copyTree(child, File(target, child.name))
+            }
+            runCatching { Files.setPosixFilePermissions(targetPath, Files.getPosixFilePermissions(sourcePath)) }
+            runCatching { Files.setLastModifiedTime(targetPath, Files.getLastModifiedTime(sourcePath)) }
+            return
         }
-        source.listFiles()?.forEach { child ->
-            copyTree(child, File(target, child.name))
-        }
+        // 设备节点、FIFO、socket 不复制
     }
 
     fun glob(root: File, pattern: String, path: String = ""): List<WorkspaceFileEntry> {
@@ -355,6 +391,45 @@ class WorkspaceFileSystem(
             block(stream.iterator().asSequence())
         }
 
+    private fun entryExists(file: File): Boolean =
+        Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.exists()
+
+    /**
+     * 解析单个条目的路径，只做词法归一化，不展开最后一段软链接。
+     * 父目录通过 canonical 解析做越界检查，因此中间软链接仍不能逃出工作区根。
+     */
+    private fun resolveEntryPath(root: File, path: String): File {
+        root.mkdirs()
+        val normalized = path
+            .replace('\\', '/')
+            .trim()
+            .trimStart('/')
+            .ifBlank { "." }
+        require(!normalized.contains('\u0000')) { "Path contains invalid character" }
+        val rootFile = root.canonicalFile
+        val parts = ArrayDeque<String>()
+        normalized.split('/').forEach { part ->
+            when (part) {
+                "", "." -> Unit
+                ".." -> {
+                    if (parts.isEmpty()) throw IllegalArgumentException("Path escapes workspace root: $path")
+                    parts.removeLast()
+                }
+                else -> parts.addLast(part)
+            }
+        }
+        if (parts.isEmpty()) return rootFile
+        val target = File(rootFile, parts.joinToString(File.separator))
+        val parentCanonical = target.parentFile?.canonicalFile
+        if (parentCanonical != null) {
+            val rootPath = rootFile.path
+            require(parentCanonical.path == rootPath || parentCanonical.path.startsWith(rootPath + File.separator)) {
+                "Path escapes workspace root: $path"
+            }
+        }
+        return target
+    }
+
     private fun resolvePath(root: File, path: String): File {
         root.mkdirs()
         val normalized = path
@@ -395,4 +470,11 @@ class WorkspaceFileSystem(
 
     private fun Path.relativeToString(): String =
         joinToString("/") { it.name }
+}
+
+
+/** 重名追加后缀时拆分名称与扩展名；点文件如 `.bashrc` 整名作为主名。 */
+fun splitConflictName(name: String): Pair<String, String> {
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
 }

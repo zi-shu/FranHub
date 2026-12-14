@@ -7,7 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 /** 新建目录、改名、复制这三类文件操作。 */
 class WorkspaceFileSystemOpsTest {
@@ -134,5 +137,110 @@ class WorkspaceFileSystemOpsTest {
         assertEquals("hello", backend.readText("docs/a.txt"))
         assertEquals("hello", backend.readText("docs/c.txt"))
         assertFalse(backend.exists(WorkspaceStorageArea.FILES, "docs/b.txt"))
+    }
+
+    @Test
+    fun `delete removes symlink itself without touching target`() {
+        val root = tmp.newFolder("root")
+        val real = File(root, "real").apply { mkdirs() }
+        File(real, "keep.txt").writeText("keep")
+        Files.createSymbolicLink(File(root, "link").toPath(), File("real").toPath())
+
+        val result = fileSystem.delete(root, "link", recursive = true)
+
+        assertTrue(result.deleted)
+        assertFalse(File(root, "link").exists())
+        assertTrue(File(real, "keep.txt").exists())
+    }
+
+    @Test
+    fun `move renames symlink without moving target`() {
+        val root = tmp.newFolder("root")
+        File(root, "real.txt").writeText("keep")
+        Files.createSymbolicLink(File(root, "link").toPath(), File("real.txt").toPath())
+
+        val entry = fileSystem.move(root, "link", "moved")
+
+        assertEquals("moved", entry.path)
+        assertTrue(Files.isSymbolicLink(File(root, "moved").toPath()))
+        assertTrue(File(root, "real.txt").exists())
+        assertEquals("keep", File(root, "real.txt").readText())
+    }
+
+    @Test
+    fun `copy duplicates symlink itself`() {
+        val root = tmp.newFolder("root")
+        File(root, "real.txt").writeText("keep")
+        Files.createSymbolicLink(File(root, "link").toPath(), File("real.txt").toPath())
+
+        fileSystem.copy(root, "link", "copy")
+
+        assertTrue(Files.isSymbolicLink(File(root, "copy").toPath()))
+        assertTrue(File(root, "link").exists())
+        assertEquals("keep", File(root, "real.txt").readText())
+    }
+
+    @Test
+    fun `delete refuses path that normalizes to workspace root`() {
+        val root = tmp.newFolder("root")
+        File(root, "keep.txt").writeText("keep")
+
+        val result = fileSystem.delete(root, "sub/..", recursive = true)
+
+        assertFalse(result.deleted)
+        assertEquals(WorkspaceDeleteFailure.INVALID_PATH, result.failure)
+        assertTrue(File(root, "keep.txt").exists())
+    }
+
+    @Test
+    fun `copy keeps executable permission`() {
+        val root = tmp.newFolder("root")
+        val source = File(root, "run.sh").apply { writeText("#!/bin/sh\n") }
+        Files.setPosixFilePermissions(
+            source.toPath(),
+            setOf(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.OWNER_EXECUTE,
+            ),
+        )
+
+        val entry = fileSystem.copy(root, "run.sh", "copy.sh")
+
+        assertTrue(File(root, entry.path).canExecute())
+    }
+
+    @Test
+    fun `import conflict keeps dotfile name`() {
+        val root = tmp.newFolder("root")
+        fileSystem.importBytes(root, ".bashrc", ByteArrayInputStream("a".toByteArray()))
+        val second = fileSystem.importBytes(root, ".bashrc", ByteArrayInputStream("b".toByteArray()))
+
+        assertEquals(".bashrc (1)", second.name)
+    }
+
+    @Test
+    fun `list is not truncated by maxListEntries`() {
+        val root = tmp.newFolder("root")
+        File(root, "a.txt").writeText("a")
+        File(root, "b.txt").writeText("b")
+        File(root, "c.txt").writeText("c")
+        val small = WorkspaceFileSystem(WorkspaceConfig(maxListEntries = 2))
+
+        assertEquals(3, small.list(root).size)
+    }
+
+    @Test
+    fun `deleteTree does not follow symlink`() {
+        val outside = tmp.newFolder("outside")
+        File(outside, "keep.txt").writeText("keep")
+        val root = tmp.newFolder("root")
+        Files.createSymbolicLink(File(root, "link").toPath(), outside.toPath())
+        val manager = WorkspaceManager(baseDir = tmp.newFolder("workspaces"))
+
+        assertTrue(manager.deleteTree(root))
+
+        assertTrue(File(outside, "keep.txt").exists())
+        assertFalse(root.exists())
     }
 }

@@ -14,8 +14,13 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.splitConflictName
 import org.koin.core.context.GlobalContext
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 
 /**
  * 通过 Storage Access Framework 将 workspace 的 files 目录暴露给系统文件管理器。
@@ -77,8 +82,8 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
                 add(Document.COLUMN_LAST_MODIFIED, null)
             }
         } else {
-            val file = resolveFile(target.root, target.relPath)
-            if (file.exists()) {
+            val file = resolveEntryFile(target.root, target.relPath)
+            if (entryExists(file)) {
                 addFileRow(cursor, target.root, file)
             }
         }
@@ -138,6 +143,7 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         } else {
             require(target.createNewFile()) { "Failed to create file: $displayName" }
         }
+        manager().markFileChanged()
         notifyChange(parentDocumentId)
         return buildDocId(parent.root, relPathOf(parent.root, target))
     }
@@ -145,19 +151,23 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         val target = parseDocId(documentId)
         require(!target.isRoot && target.relPath.isNotEmpty()) { "Cannot delete this document" }
-        val file = resolveFile(target.root, target.relPath)
-        val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
+        val file = resolveEntryFile(target.root, target.relPath)
+        require(file != manager().filesDir(target.root).canonicalFile) { "Cannot delete this document" }
+        val ok = manager().deleteTree(file)
         require(ok) { "Failed to delete: $documentId" }
+        manager().markFileChanged()
         notifyChange(buildDocId(target.root, target.relPath.substringBeforeLast('/', "")))
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
         val target = parseDocId(documentId)
         require(!target.isRoot && target.relPath.isNotEmpty()) { "Cannot rename this document" }
-        val file = resolveFile(target.root, target.relPath)
+        val file = resolveEntryFile(target.root, target.relPath)
+        require(file != manager().filesDir(target.root).canonicalFile) { "Cannot rename this document" }
         val dest = File(file.parentFile, displayName.replace('/', '_'))
-        require(!dest.exists()) { "Target already exists: $displayName" }
+        require(!entryExists(dest)) { "Target already exists: $displayName" }
         require(file.renameTo(dest)) { "Failed to rename: $documentId" }
+        manager().markFileChanged()
         notifyChange(buildDocId(target.root, target.relPath.substringBeforeLast('/', "")))
         return buildDocId(target.root, relPathOf(target.root, dest))
     }
@@ -167,15 +177,19 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         val targetParent = parseDocId(targetParentDocumentId)
         require(!source.isRoot && source.relPath.isNotEmpty()) { "Cannot copy this document" }
         require(!targetParent.isRoot) { "Cannot copy to root" }
-        val srcFile = resolveFile(source.root, source.relPath)
-        val destDir = resolveFile(targetParent.root, targetParent.relPath)
+        val srcFile = resolveEntryFile(source.root, source.relPath)
+        require(srcFile != manager().filesDir(source.root).canonicalFile) { "Cannot copy this document" }
+        val destDir = resolveEntryFile(targetParent.root, targetParent.relPath)
         require(destDir.isDirectory) { "Target is not a directory" }
         val dest = uniqueChild(destDir, srcFile.name)
-        // 防止把目录复制到自身内部
-        require(!dest.canonicalPath.startsWith(srcFile.canonicalPath + File.separator)) {
-            "Cannot copy a directory into itself"
+        // 防止把目录复制到自身内部；软链接按链接本身复制，不存在递归
+        if (!Files.isSymbolicLink(srcFile.toPath())) {
+            require(!dest.canonicalPath.startsWith(srcFile.canonicalPath + File.separator)) {
+                "Cannot copy a directory into itself"
+            }
         }
-        require(srcFile.copyRecursively(dest)) { "Failed to copy: $sourceDocumentId" }
+        copyTreeNoFollow(srcFile, dest)
+        manager().markFileChanged()
         notifyChange(targetParentDocumentId)
         return buildDocId(targetParent.root, relPathOf(targetParent.root, dest))
     }
@@ -189,21 +203,25 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         val targetParent = parseDocId(targetParentDocumentId)
         require(!source.isRoot && source.relPath.isNotEmpty()) { "Cannot move this document" }
         require(!targetParent.isRoot) { "Cannot move to root" }
-        val srcFile = resolveFile(source.root, source.relPath)
-        val destDir = resolveFile(targetParent.root, targetParent.relPath)
+        val srcFile = resolveEntryFile(source.root, source.relPath)
+        require(srcFile != manager().filesDir(source.root).canonicalFile) { "Cannot move this document" }
+        val destDir = resolveEntryFile(targetParent.root, targetParent.relPath)
         require(destDir.isDirectory) { "Target is not a directory" }
         val dest = uniqueChild(destDir, srcFile.name)
-        // 防止把目录移动到自身内部
-        require(!dest.canonicalPath.startsWith(srcFile.canonicalPath + File.separator)) {
-            "Cannot move a directory into itself"
+        // 防止把目录移动到自身内部；软链接只移动链接本身
+        if (!Files.isSymbolicLink(srcFile.toPath())) {
+            require(!dest.canonicalPath.startsWith(srcFile.canonicalPath + File.separator)) {
+                "Cannot move a directory into itself"
+            }
         }
         if (!srcFile.renameTo(dest)) {
             // 所有 workspace 都在应用私有目录下，renameTo 一般可行；失败则回退为复制+删除
-            require(srcFile.copyRecursively(dest)) { "Failed to move: $sourceDocumentId" }
-            require(if (srcFile.isDirectory) srcFile.deleteRecursively() else srcFile.delete()) {
+            copyTreeNoFollow(srcFile, dest)
+            require(manager().deleteTree(srcFile)) {
                 "Failed to remove source after move: $sourceDocumentId"
             }
         }
+        manager().markFileChanged()
         notifyChange(buildDocId(source.root, source.relPath.substringBeforeLast('/', "")))
         notifyChange(targetParentDocumentId)
         return buildDocId(targetParent.root, relPathOf(targetParent.root, dest))
@@ -261,21 +279,79 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     private fun uniqueChild(parent: File, name: String): File {
         val safe = name.replace('/', '_').ifBlank { "untitled" }
         var candidate = File(parent, safe)
-        if (!candidate.exists()) return candidate
-        val stem = candidate.nameWithoutExtension
-        val ext = candidate.extension.let { if (it.isNotEmpty()) ".$it" else "" }
+        if (!entryExists(candidate)) return candidate
+        val (stem, ext) = splitConflictName(candidate.name)
         var n = 1
         do {
             candidate = File(parent, "$stem ($n)$ext")
             n++
-        } while (candidate.exists())
+        } while (entryExists(candidate))
         return candidate
     }
 
-    /** 将 workspace files 目录下的文件解析为相对路径（root 自身返回空串） */
+    private fun entryExists(file: File): Boolean =
+        Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.exists()
+
+    /** 将 workspace files 目录下的文件解析为相对路径（root 自身返回空串），不展开软链接。 */
     private fun relPathOf(root: String, file: File): String {
+        val base = manager().filesDir(root).absoluteFile.toPath().normalize()
+        val path = file.absoluteFile.toPath().normalize()
+        return runCatching { base.relativize(path).toString() }
+            .getOrElse { file.canonicalFile.relativeTo(base.toFile().canonicalFile).path }
+            .replace(File.separatorChar, '/')
+    }
+
+    /** 不跟随软链接的递归复制；软链接重建链接，FIFO、socket 等跳过。 */
+    private fun copyTreeNoFollow(source: File, target: File) {
+        val sourcePath = source.toPath()
+        val targetPath = target.toPath()
+        if (Files.isSymbolicLink(sourcePath)) {
+            Files.createSymbolicLink(targetPath, Files.readSymbolicLink(sourcePath))
+            return
+        }
+        if (Files.isRegularFile(sourcePath)) {
+            Files.copy(sourcePath, targetPath, StandardCopyOption.COPY_ATTRIBUTES)
+            return
+        }
+        if (Files.isDirectory(sourcePath)) {
+            require(target.mkdir() || target.isDirectory) {
+                "Failed to create directory: ${target.name}"
+            }
+            val children = source.listFiles() ?: throw IOException("Cannot list directory: ${source.name}")
+            children.forEach { child -> copyTreeNoFollow(child, File(target, child.name)) }
+            runCatching { Files.setPosixFilePermissions(targetPath, Files.getPosixFilePermissions(sourcePath)) }
+            runCatching { Files.setLastModifiedTime(targetPath, Files.getLastModifiedTime(sourcePath)) }
+        }
+    }
+
+    /** 解析条目本身，不展开最后一段软链接；父目录 canonical 校验不越界。 */
+    private fun resolveEntryFile(root: String, relPath: String): File {
         val base = manager().filesDir(root).canonicalFile
-        return file.canonicalFile.relativeTo(base).path.replace(File.separatorChar, '/')
+        base.mkdirs()
+        val normalized = relPath.replace('\\', '/').trim().trimStart('/')
+        require(!normalized.contains('\u0000')) { "Path contains invalid character" }
+        if (normalized.isEmpty()) return base
+        val parts = ArrayDeque<String>()
+        normalized.split('/').forEach { part ->
+            when (part) {
+                "", "." -> Unit
+                ".." -> {
+                    if (parts.isEmpty()) throw IllegalArgumentException("Path escapes workspace root: $relPath")
+                    parts.removeLast()
+                }
+                else -> parts.addLast(part)
+            }
+        }
+        if (parts.isEmpty()) return base
+        val target = File(base, parts.joinToString(File.separator))
+        val parentCanonical = requireNotNull(target.parentFile?.canonicalFile) {
+            "Invalid parent directory: $relPath"
+        }
+        require(parentCanonical.path == base.path ||
+            parentCanonical.path.startsWith(base.path + File.separator)) {
+            "Path escapes workspace root: $relPath"
+        }
+        return target
     }
 
     /** 解析 documentId 指向的实际文件，并校验路径不逃逸 workspace files 目录 */

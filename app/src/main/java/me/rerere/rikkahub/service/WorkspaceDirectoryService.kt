@@ -10,6 +10,12 @@ import me.rerere.rikkahub.data.workspace.FolderMoveCwd
 import me.rerere.rikkahub.data.workspace.WorkspaceDirectoryNaming
 import me.rerere.workspace.WorkspaceManager
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.uuid.Uuid
 
 /**
@@ -109,6 +115,27 @@ class WorkspaceDirectoryService(
             val dir = File(workspaceManager.filesDir(workspace.root), relative)
             if (!dir.exists()) return@withContext true
             if (!dir.isDirectory) return@withContext false
-            dir.walkTopDown().none { it.isFile }
+            !hasAnyFile(dir)
         }
+
+    /** 只看普通文件与软链接；不跟随软链接目录，避免目录环死循环。 */
+    private fun hasAnyFile(dir: File): Boolean {
+        var found = false
+        Files.walkFileTree(
+            dir.toPath(),
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (attrs.isRegularFile || attrs.isSymbolicLink) {
+                        found = true
+                        return FileVisitResult.TERMINATE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
+                    FileVisitResult.CONTINUE
+            },
+        )
+        return found
+    }
 }

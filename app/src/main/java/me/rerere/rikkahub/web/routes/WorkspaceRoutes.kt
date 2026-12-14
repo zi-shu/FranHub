@@ -80,7 +80,8 @@ fun Route.workspaceRoutes(
                 append(workspace.id).append('|')
                 append(startPath.trim().trim('/')).append('|')
                 append(excludes.sorted().joinToString(",")).append('|')
-                append(hash)
+                append(hash).append('|')
+                append(workspaceManager.fileRevision())
             }
             val now = System.currentTimeMillis()
             val cached = manifestCache[cacheKey]?.takeIf { it.expiresAt > now } ?: run {

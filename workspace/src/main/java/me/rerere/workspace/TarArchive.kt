@@ -356,6 +356,13 @@ object TarArchive {
             val target = resolveInside(rootPath, relative)
             when (type) {
                 TYPE_DIRECTORY -> {
+                    val parent = target.parent ?: rootPath
+                    require(parent.toFile().canonicalFile.toPath().startsWith(rootPath)) {
+                        "Directory parent escapes target: $relative"
+                    }
+                    require(!Files.isSymbolicLink(target)) {
+                        "Refusing to replace symlink with directory: $relative"
+                    }
                     check(target.toFile().isDirectory || target.toFile().mkdirs()) {
                         "Cannot create directory: $relative"
                     }
@@ -386,6 +393,9 @@ object TarArchive {
                 TYPE_HARDLINK -> {
                     val source = normalizeEntryPath(linkName)?.let { runCatching { resolveInside(rootPath, it) }.getOrNull() }
                     val parent = target.parent ?: rootPath
+                    require(parent.toFile().canonicalFile.toPath().startsWith(rootPath)) {
+                        "Hardlink parent escapes target: $relative"
+                    }
                     check(parent.toFile().isDirectory || parent.toFile().mkdirs()) {
                         "Cannot create directory for $relative"
                     }
@@ -409,6 +419,7 @@ object TarArchive {
                     require(parent.toFile().canonicalFile.toPath().startsWith(rootPath)) {
                         "File parent escapes target: $relative"
                     }
+                    if (Files.isSymbolicLink(target)) Files.deleteIfExists(target)
                     target.toFile().outputStream().use { output ->
                         copyExactly(input, size, output)
                     }

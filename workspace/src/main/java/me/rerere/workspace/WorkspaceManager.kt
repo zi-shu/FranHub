@@ -6,6 +6,7 @@ import java.io.OutputStream
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicLong
 
 class WorkspaceManager(
     private val baseDir: File,
@@ -14,9 +15,18 @@ class WorkspaceManager(
     private val bindMounts: List<WorkspaceBindMount> = emptyList(),
 ) {
     private val fileSystem = WorkspaceFileSystem(config)
+    private val fileRevisionValue = AtomicLong(0)
 
     init {
         baseDir.mkdirs()
+    }
+
+    /** 工作区文件变更版本号；清单缓存用它判断是否需要重算。 */
+    fun fileRevision(): Long = fileRevisionValue.get()
+
+    /** 外部直接改文件后调用，让依赖版本号的缓存失效。 */
+    fun markFileChanged() {
+        fileRevisionValue.incrementAndGet()
     }
 
     /**
@@ -77,7 +87,28 @@ class WorkspaceManager(
 
     fun rootfsShell(root: String): String = rootfsShell(linuxDir(root))
 
-    fun deleteWorkspace(root: String): Boolean = workspaceDir(root).deleteRecursively()
+    fun deleteWorkspace(root: String): Boolean = deleteTree(workspaceDir(root)).also {
+        if (it) markFileChanged()
+    }
+
+    /** 删除整棵目录树或单个条目；软链接只删链接本身，不进入目标。 */
+    fun deleteTree(file: File): Boolean {
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) {
+            return runCatching { Files.deleteIfExists(path) }.getOrDefault(false)
+        }
+        if (!file.exists()) return true
+        var ok = true
+        if (file.isDirectory) {
+            val children = file.listFiles()
+            if (children == null) {
+                ok = false
+            } else {
+                children.forEach { child -> if (!deleteTree(child)) ok = false }
+            }
+        }
+        return runCatching { Files.deleteIfExists(path) }.getOrDefault(false) && ok
+    }
 
     fun listFiles(
         root: String,
@@ -98,7 +129,8 @@ class WorkspaceManager(
         text: String,
         overwrite: Boolean = true,
         charset: Charset = StandardCharsets.UTF_8,
-    ): WorkspaceFileEntry = fileSystem.writeText(filesDir(root), path, text, overwrite, charset)
+    ): WorkspaceFileEntry =
+        fileSystem.writeText(filesDir(root), path, text, overwrite, charset).also { markFileChanged() }
 
     fun importFile(
         root: String,
@@ -109,7 +141,7 @@ class WorkspaceManager(
     ): WorkspaceFileEntry {
         val areaRoot = areaDir(root, area)
         val targetPath = if (destinationPath.isBlank()) fileName else "$destinationPath/$fileName"
-        return fileSystem.importBytes(areaRoot, targetPath, inputStream)
+        return fileSystem.importBytes(areaRoot, targetPath, inputStream).also { markFileChanged() }
     }
 
     fun fileSize(
@@ -216,7 +248,9 @@ class WorkspaceManager(
         recursive: Boolean = false,
         area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
     ): WorkspaceDeleteResult =
-        fileSystem.delete(areaDir(root, area), path, recursive)
+        fileSystem.delete(areaDir(root, area), path, recursive).also {
+            if (it.deleted) markFileChanged()
+        }
 
     /**
      * 借 Rootfs shell 以 root 身份删除文件或目录, 用于普通删除因权限失败的情况。
@@ -285,6 +319,7 @@ class WorkspaceManager(
             stdin = null,
         )
         return if (result.exitCode == 0) {
+            markFileChanged()
             WorkspaceDeleteResult.success()
         } else {
             val detail = result.stderr.ifBlank { result.stdout }.trim()
@@ -321,14 +356,16 @@ class WorkspaceManager(
         root: String,
         path: String,
         area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
-    ): WorkspaceFileEntry = fileSystem.createDirectory(areaDir(root, area), path)
+    ): WorkspaceFileEntry =
+        fileSystem.createDirectory(areaDir(root, area), path).also { markFileChanged() }
 
     fun renameFile(
         root: String,
         source: String,
         target: String,
         area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
-    ): WorkspaceFileEntry = fileSystem.move(areaDir(root, area), source, target, overwrite = false)
+    ): WorkspaceFileEntry =
+        fileSystem.move(areaDir(root, area), source, target, overwrite = false).also { markFileChanged() }
 
     fun copyFile(
         root: String,
@@ -336,7 +373,8 @@ class WorkspaceManager(
         target: String,
         overwrite: Boolean = false,
         area: WorkspaceStorageArea = WorkspaceStorageArea.FILES,
-    ): WorkspaceFileEntry = fileSystem.copy(areaDir(root, area), source, target, overwrite)
+    ): WorkspaceFileEntry =
+        fileSystem.copy(areaDir(root, area), source, target, overwrite).also { markFileChanged() }
 
     fun glob(root: String, pattern: String, path: String = ""): List<WorkspaceFileEntry> =
         fileSystem.glob(filesDir(root), pattern, path)
@@ -361,7 +399,7 @@ class WorkspaceManager(
         extraMounts: List<WorkspaceBindMount> = emptyList(),
     ): WorkspaceCommandResult = shellRunner.execute(
         shellContext(root, command, cwd, timeoutMillis, stdin, shellCompatibilityMode, extraMounts)
-    )
+    ).also { markFileChanged() }
 
     fun startBackgroundCommand(
         root: String,
@@ -373,7 +411,7 @@ class WorkspaceManager(
     ): WorkspaceBackgroundCommand = shellRunner.startBackground(
         shellContext(root, command, cwd, 0, null, shellCompatibilityMode, extraMounts),
         id,
-    )
+    ).also { markFileChanged() }
 
     private fun shellContext(
         root: String,
@@ -446,10 +484,10 @@ class WorkspaceManager(
             val root = dir.name
             if (!root.matches(ROOT_NAME_REGEX)) continue
             // PRoot temp files
-            tempDir(root).let { if (it.exists()) it.deleteRecursively() }
+            tempDir(root).let { if (it.exists()) deleteTree(it) }
             // Rootfs /tmp and /var/tmp
-            File(linuxDir(root), "tmp").let { if (it.exists()) it.deleteRecursively() }
-            File(linuxDir(root), "var/tmp").let { if (it.exists()) it.deleteRecursively() }
+            File(linuxDir(root), "tmp").let { if (it.exists()) deleteTree(it) }
+            File(linuxDir(root), "var/tmp").let { if (it.exists()) deleteTree(it) }
         }
     }
 
